@@ -2,17 +2,20 @@
 
 Record service visits for Epson office printers, plan 12 months of preventive maintenance, and export to Excel. It runs in the browser with nothing to install and no server.
 
-- **Dashboard** (main page): PM progress, visits due, overdue and follow-up work, PM by month, models and warranty.
+- **Dashboard** (main page): PM completed this year, machines by model, warranty, missing details and the latest visits.
 - **Record visit**: pick an asset, fill in the 6-task checklist and submit. Saved visits are listed below the form.
-- **Schedule, Year plan, Machines, Settings**: planned dates, warranty, contacts, intervals and backups.
+- **Machines**: warranty, contacts and planned PM dates. Open a planned date to call the customer, change the date, skip it or print the form.
+- **Settings**: PM intervals, backups and the database file. The Excel export has the full schedule and year plan.
 
 ## Use it
 
-Open https://yamaharazef-hub.github.io/arifpm/ and enter the database password. Each device asks once.
+Open https://yamaharazef-hub.github.io/arifpm/ and enter the database password. The site asks every time it opens or is refreshed.
 
-To use your own Excel file instead (.xlsx or .csv), choose **Choose workbook**. It needs a header row: No, End User, Region, Location, Model, Serial Number, Warranty Start Date, Expired Date, PIC Contact Number. The file is read inside the browser and is not uploaded.
+The password screen stops casual access. Visits and machines already loaded are kept unencrypted in the browser storage of that device, so also lock the device itself.
 
-For one offline file with the machine list inside, save the database as `private/machines.csv`, run `node build.mjs`, and open `private/ArifPM.html`.
+To import your own Excel file (.xlsx or .csv), open the site and choose **Choose workbook** on the Record visit page. It needs a header row: No, End User, Region, Location, Model, Serial Number, Warranty Start Date, Expired Date, PIC Contact Number. The file is read inside the browser and is not uploaded.
+
+For one offline file with the locked database inside, run `node build.mjs` and open `private/ArifPM.html`. It asks for the same password.
 
 Records are saved in that browser on that device only. Use **Settings > Download backup** often.
 

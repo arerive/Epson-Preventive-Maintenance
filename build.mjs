@@ -1,12 +1,11 @@
-// Makes private/ArifPM.html: one offline file with the app and your machine list inside.
-// Usage: node build.mjs            (reads private/machines.csv if it exists)
-import { readFileSync as read, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-const seed = 'private/machines.csv';
+// Makes private/ArifPM.html: one offline file with the app and the locked database inside.
+// Usage: node build.mjs            (run save-database.mjs first)
+import { readFileSync as read, writeFileSync, mkdirSync } from 'node:fs';
 const css = read('src/styles.css', 'utf8');
 let html = read('index.html', 'utf8').replace(/\?v=\d+"/g, '"')
   .replace('<link rel="stylesheet" href="src/styles.css">', () => `<style>${css}</style>`)
   .replace(/<script src="([^"]+)"><\/script>/g, (_, f) => `<script>${read(f, 'utf8')}</script>`);
-if (existsSync(seed)) html = html.replace('<!--SEED-->', () => `<script>window.PM_SEED = ${JSON.stringify(read(seed, 'utf8')).replace(/</g, '\\u003c')};</script>`);
+html = html.replace('<!--DATABASE-->', () => `<script>window.PM_BOX = ${read('data/database.json', 'utf8')};</script>`);
 mkdirSync('private', { recursive: true });
 writeFileSync('private/ArifPM.html', html);
-console.log(`private/ArifPM.html  ${Math.round(html.length / 1024)} KB  ${existsSync(seed) ? 'with machine list' : 'no machine list'}`);
+console.log(`private/ArifPM.html  ${Math.round(html.length / 1024)} KB`);

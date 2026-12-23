@@ -4,23 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Epson Preventive Maintenance</title>
-<link rel="stylesheet" href="src/styles.css?v=3">
+<link rel="stylesheet" href="src/styles.css?v=4">
 </head>
-<body>
+<body class="locked">
 <header class="top">
   <div class="top-row">
     <div class="brand">Service operations · Epson</div>
     <nav aria-label="Main">
       <a href="#/dashboard">Dashboard</a>
       <a href="#/record">Record visit</a>
-      <a href="#/schedule">Schedule</a>
-      <a href="#/year">Year plan</a>
       <a href="#/machines">Machines</a>
       <a href="#/settings">Settings</a>
     </nav>
   </div>
-  <h1 id="title" tabindex="-1">Dashboard</h1>
-  <p id="sub">Preventive maintenance for the Epson equipment database.</p>
+  <h1 id="title" tabindex="-1">Preventive maintenance</h1>
+  <p id="sub">Enter the database password to continue.</p>
 </header>
 <main class="wrap">
   <div id="notice" class="notice" role="alert" hidden></div>
@@ -29,10 +27,10 @@
 <dialog id="dialog"></dialog>
 <div id="toast" role="status"></div>
 <div id="print" aria-hidden="true"></div>
-<!--SEED-->
-<script src="src/core.js?v=3"></script>
-<script src="src/lock.js?v=3"></script>
-<script src="src/xlsx.js?v=3"></script>
-<script src="src/app.js?v=3"></script>
+<!--DATABASE-->
+<script src="src/core.js?v=4"></script>
+<script src="src/lock.js?v=4"></script>
+<script src="src/xlsx.js?v=4"></script>
+<script src="src/app.js?v=4"></script>
 </body>
 </html>

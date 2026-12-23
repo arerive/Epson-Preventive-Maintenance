@@ -15,7 +15,7 @@ function load() {
   let raw = null;
   try { raw = localStorage.getItem(KEY); } catch { canSave = false; }
   if (raw) { data = P.migrate(JSON.parse(raw)); data.settings = { ...P.defaultSettings(), ...data.settings }; }
-  else { data = P.emptyData(); if (window.PM_SEED) P.mergeMachines(data, P.machinesFromCSV(window.PM_SEED).machines); }
+  else data = P.emptyData();
   if (data.machines.length) P.plan(data, now, { keepOpen: true });
   save();
 }
@@ -81,28 +81,38 @@ const back = (href, text) => `<a href="${href}">${e(text)}</a>`;
 
 // ---------- Locked database on GitHub ----------
 const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/yamaharazef-hub/arifpm/upload/arena/141919c7-arifpm/data';   // branch that GitHub Pages serves
-let box = null, boxWait = /^http/.test(location.protocol);
-const boxIsNew = () => box && box.saved > (data.dbSaved || '');
-async function findBox() {
-  try { const r = await fetch(DB_FILE, { cache: 'no-cache' }); if (r.ok) box = await r.json(); } catch { /* offline: the page still works with saved data */ }
-  boxWait = false;
-  if (!data.machines.length || $('.dash')) render();
+const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
+let box = window.PM_BOX || null, unlocked = false, fetching;
+if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); } catch { /* no copy yet */ }
+async function fetchBox() {
+  if (!/^http/.test(location.protocol)) return;
+  try {
+    const r = await fetch(DB_FILE, { cache: 'no-cache', signal: AbortSignal.timeout(15000) }); if (!r.ok) return;
+    box = await r.json(); try { localStorage.setItem(DB_KEY, JSON.stringify(box)); } catch { /* storage is blocked or full */ }
+  } catch { /* offline: use the copy */ }
 }
 const savedDay = iso => { const d = new Date(iso); return P.fmtDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`); };
 const showBox = '<label class="show"><input type="checkbox" data-in="show"> Show password</label>';
-function unlockCard() {
-  const have = data.machines.length;
-  return `<form id="unlock" class="card unlock"><h2>Open the database</h2><p class="muted">${have ? 'Machine details are updated from GitHub. Your visits and PM dates stay as they are.' : 'The Epson machine list is saved on GitHub, locked with a password. You enter it once on each device.'}</p>
-    <div class="field"><label for="f_pw">Password</label><input id="f_pw" name="pw" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false"></div>${showBox}
-    <p class="err" role="alert" id="pwerr"></p><div class="actions"><button class="button">Open database</button>${have ? '<a class="button secondary" href="#/dashboard">Cancel</a>' : ''}</div></form>`;
+/* Shown every time the page opens. Nothing else is drawn until the password opens the database. */
+function gate() {
+  hero('Preventive maintenance', 'Enter the database password to continue.');
+  return `<form id="unlock" class="card unlock"><h2>Open the database</h2>
+    <div class="field"><label for="f_pw">Password</label><input id="f_pw" name="pw" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" autofocus></div>${showBox}
+    <p class="err" role="alert" id="pwerr"></p><div class="actions"><button class="button">Open</button></div></form>`;
 }
 async function unlock(f) {
-  const b = f.querySelector('button'), err = t => { $('#pwerr').textContent = t; f.pw.focus(); };
+  const b = f.querySelector('button'), err = t => { b.disabled = false; b.textContent = 'Open'; $('#pwerr').textContent = t; f.pw.focus(); };
   if (!f.pw.value.trim()) return err('Enter the password.');
   if (!window.LOCK.ready()) return err('This browser cannot open the locked database. Use a current version of Chrome, Edge or Safari.');
-  b.disabled = true; b.textContent = 'Opening…'; let content;
-  try { content = await window.LOCK.open(box, f.pw.value); } catch { b.disabled = false; b.textContent = 'Open database'; return err('That password is not correct.'); }
-  P.useShared(data, content, now); data.dbSaved = box.saved; save(); go('#/dashboard'); toast(`${plural(content.machines.length, 'asset')} loaded`);
+  $('#pwerr').textContent = ''; b.disabled = true; b.textContent = 'Opening…';
+  await fetching;
+  if (!box) await (fetching = fetchBox());
+  if (!box) return err('The database could not be reached. Check your internet connection and try again.');
+  let content; try { content = await window.LOCK.open(box, f.pw.value); } catch { return err('That password is not correct.'); }
+  if (!data.machines.length || box.saved > (data.dbSaved || '')) {
+    P.useShared(data, content, now); data.dbSaved = box.saved; save(); toast(`${plural(content.machines.length, 'asset')} loaded from the database`);
+  }
+  unlocked = true; render(); $('#title').focus({ preventScroll: true });
 }
 async function lockFile(f) {
   const pw = f.newpw.value.trim(), b = f.querySelector('button');
@@ -110,45 +120,20 @@ async function lockFile(f) {
   b.disabled = true; const sealed = await window.LOCK.seal(P.shared(data), pw); b.disabled = false;
   data.dbSaved = sealed.saved; save(); download('database.json', [JSON.stringify(sealed, null, 1) + '\n'], 'application/json'); toast('Locked file downloaded. Now upload it to GitHub');
 }
-function database() {
-  if (!box) return data.machines.length ? notFound() : emptyState('Database');
-  hero('Database', `Saved on GitHub on ${savedDay(box.saved)}`);
-  return unlockCard();
-}
-
 // ---------- Dashboard (home page) ----------
 const recordRow = (href, title, sub, pill) => `<a class="record" href="${e(href)}"><span><strong>${title}</strong><small>${sub}</small></span>${pill}</a>`;
 function dashboard() {
-  if (!data.machines.length) return emptyState('Dashboard');
-  const all = pool('all'), open = data.jobs.filter(j => j.status === 'open' && mach(j.machineId)), y = Math.floor(firstMonth() / 12);
-  const inYear = data.jobs.filter(j => !j.extra && j.status !== 'skipped' && +j.date.slice(0, 4) === y && mach(j.machineId)), done = inYear.filter(P.isDone).length;
-  const late = open.filter(isLate), soonEnd = P.addDays(now, 30), soon = open.filter(j => j.date >= now && j.date <= soonEnd), follow = pool('follow'), info = pool('info').length;
-  const next = visits(open.filter(j => j.date >= now)), lateV = visits(late), last = saved().slice(0, 5);
-  hero('Dashboard', `${P.fmtDay(now)}${next[0] ? ` · Next visit: ${P.fmtDay(next[0].date)}, ${e(next[0].customer)}` : ''}`);
-  const tile = (href, label, n, sub, cls = '') => `<a class="tile ${cls}" href="${href}"><span>${label}</span><b>${n}</b><small>${sub}</small></a>`;
-  const months = yearMonths(y).map(i => { const js = inYear.filter(j => P.monthIdx(j.date) === i), d = js.filter(P.isDone).length, l = js.filter(isLate).length; return { i, n: js.length, d, l, p: js.length - d - l }; });
-  const top = Math.max(1, ...months.map(m => m.n)), part = (n, c) => n ? `<i class="${c}" style="height:${(n / top * 100).toFixed(1)}%"></i>` : '';
+  const all = pool('all'), y = Math.floor(firstMonth() / 12), info = pool('info'), last = saved().slice(0, 5);
+  const inYear = data.jobs.filter(j => !j.extra && j.status !== 'skipped' && +j.date.slice(0, 4) === y && mach(j.machineId)), done = inYear.filter(P.isDone).length, pct = inYear.length ? Math.round(done / inYear.length * 100) : 0;
   const byModel = Object.entries(all.reduce((a, m) => (a[m.model] = (a[m.model] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]), most = byModel[0] ? byModel[0][1] : 1;
   const war = [['active', 'Active'], ['soon', 'Ending in 90 days'], ['expired', 'Expired'], ['unknown', 'No date']].map(([k, l]) => [k, l, all.filter(m => P.warranty(m, now).key === k).length]).filter(x => x[2]);
-  const attention = [
-    ...lateV.slice(0, 5).map(v => recordRow(visitLink(v), `${e(v.customer)} · ${e(v.site)}`, `${P.fmtDay(v.date)} · ${plural(v.jobs.length, 'machine')}`, visitPill(v))),
-    lateV.length > 5 ? `<a class="more" href="#/schedule">All ${lateV.length} overdue visits</a>` : '',
-    ...follow.slice(0, 5).map(m => { const j = lastVisit(m.id); return recordRow('#/job/' + encodeURIComponent(j.id), `${e(m.customer)} · ${e(m.model)}`, `${P.fmtDate(j.doneOn)} · ${e(j.report.notes) || e(m.serial)}`, resultPill(j)); }),
-    follow.length > 5 ? `<a class="more" href="#/machines/follow">All ${follow.length} machines to follow up</a>` : '',
-    info ? recordRow('#/machines/info', `${plural(info, 'machine')} with missing details`, 'Warranty date or contact number', '<span class="pill warn">Incomplete</span>') : '',
-  ].join('');
-  return `<div class="dash"><div class="bar"><div><strong>${plural(all.length, 'asset')} loaded</strong><small>${boxIsNew() ? `The database saved on GitHub on ${savedDay(box.saved)} is not on this device yet.` : 'Visits are stored in this browser.'}</small></div><div class="bar-actions">${boxIsNew() ? '<a class="button secondary" href="#/database">Open GitHub database</a>' : ''}<button class="button secondary" data-act="excel">Export to Excel</button><a class="button" href="#/record">Record visit</a></div></div>
-  <div class="tiles">${tile('#/year/' + y, `PM completed in ${y}`, `${done}<em> / ${inYear.length}</em>`, `${inYear.length ? Math.round(done / inYear.length * 100) : 0}% of the year plan`)}
-    ${tile(soon.length ? '#/schedule/' + soon[0].date.slice(0, 7) : '#/schedule', 'Due in 30 days', soon.length, `Until ${P.fmtDate(soonEnd)}`)}
-    ${tile('#/schedule', 'Overdue', late.length, late.length ? plural(lateV.length, 'visit') + ' to reschedule' : 'All on time', late.length ? 'bad' : '')}
-    ${tile('#/machines/follow', 'Needs follow-up', follow.length, follow.length ? 'From the last visit' : 'No open issues', follow.length ? 'warn' : '')}</div>
-  <div class="halves"><section class="card"><div class="card-head"><h2>Next visits</h2><a class="small" href="#/schedule">Full schedule</a></div>${next.length ? next.slice(0, 5).map(v => recordRow(visitLink(v), `${e(v.customer)} · ${e(v.site)}`, `${P.fmtDay(v.date)} · ${e(models(v.machines))}`, visitPill(v))).join('') : '<div class="empty">No visits planned.</div>'}</section>
-  <section class="card"><div class="card-head"><h2>Needs attention</h2></div>${attention || '<div class="empty">Nothing overdue and no open issues.</div>'}</section></div>
-  <section class="card"><div class="card-head"><h2>PM by month, ${y}</h2><div class="legend"><span class="done">Completed</span><span class="plan">Planned</span>${late.length ? '<span class="lat">Overdue</span>' : ''}</div></div>
-    <div class="chart">${months.map(m => `<a href="#/schedule/${P.monthKey(m.i)}" aria-label="${P.monthLabel(m.i)}: ${plural(m.n, 'machine')}, ${m.d} completed${m.l ? `, ${m.l} overdue` : ''}"><span class="col"><b>${m.n || ''}</b>${part(m.p, 'plan')}${part(m.l, 'lat')}${part(m.d, 'done')}</span><span>${P.MONTHS[m.i % 12]}</span></a>`).join('')}</div></section>
+  hero('Dashboard', P.fmtDay(now));
+  return `<div class="bar"><div><strong>${plural(all.length, 'asset')} loaded</strong><small>Visits are stored in this browser.</small></div><div class="bar-actions"><button class="button secondary" data-act="excel">Export to Excel</button><a class="button" href="#/record">Record visit</a></div></div>
+  <section class="card progress"><div class="card-head"><h2>PM completed in ${y}</h2><span class="help">${pct}% of the year plan</span></div><b>${done}<em> / ${inYear.length}</em></b><div class="track" aria-hidden="true"><i style="width:${pct}%"></i></div></section>
   <div class="halves"><section class="card"><div class="card-head"><h2>Machines by model</h2><a class="small" href="#/machines/all">All machines</a></div><dl class="bars">${byModel.map(([m, n]) => `<div><dt>${e(m)}</dt><dd><i style="width:${(n / most * 100).toFixed(1)}%"></i></dd><dd>${n}</dd></div>`).join('')}</dl></section>
-  <section class="card"><div class="card-head"><h2>Warranty</h2></div><div class="split" aria-hidden="true">${war.map(([k, , n]) => `<i class="${k}" style="flex:${n}"></i>`).join('')}</div>${war.map(([k, l, n]) => `<a class="wrow" href="#/machines/${k}"><i class="${k}"></i><span>${l}</span><b>${n}</b></a>`).join('')}</section></div>
-  ${last.length ? `<section class="card"><div class="card-head"><h2>Latest saved visits</h2><a class="small" href="#/record">All saved visits</a></div>${last.map(savedRow).join('')}</section>` : ''}</div>`;
+  <div class="stack"><section class="card"><div class="card-head"><h2>Warranty</h2></div><div class="split" aria-hidden="true">${war.map(([k, , n]) => `<i class="${k}" style="flex:${n}"></i>`).join('')}</div>${war.map(([k, l, n]) => `<a class="wrow" href="#/machines/${k}"><i class="${k}"></i><span>${l}</span><b>${n}</b></a>`).join('')}</section>
+  ${info.length ? `<section class="card"><div class="card-head"><h2>Needs attention</h2></div>${recordRow('#/machines/info', `${plural(info.length, 'machine')} with missing details`, 'Warranty date or contact number', '<span class="pill warn">Incomplete</span>')}</section>` : ''}</div></div>
+  ${last.length ? `<section class="card"><div class="card-head"><h2>Latest saved visits</h2><a class="small" href="#/record">All saved visits</a></div>${last.map(savedRow).join('')}</section>` : ''}`;
 }
 
 // ---------- Record visit ----------
@@ -162,7 +147,7 @@ function record(arg) {
   formJob = j && j.status !== 'skipped' ? j.id : '';
   const r = { ...blank(), ...(edit ? { ...j.report, doneOn: j.doneOn } : m && data.drafts[m.id]) };
   hero('Preventive maintenance', 'Record a service visit against an asset in the Epson equipment database.');
-  return `<div class="bar"><div><strong>${n ? `${plural(n, 'asset')} loaded` : 'Connect the asset database'}</strong><small>${n ? 'Stored in this browser. Nothing is uploaded.' : 'Choose Database Epson.xlsx. It is read in this browser and is not uploaded.'}</small></div><div class="bar-actions">${!n && box ? '<a class="button" href="#/dashboard">Enter password</a>' : ''}<button class="button secondary" data-act="import">Choose workbook</button><button class="button secondary" data-act="excel"${n ? '' : ' disabled'}>Export to Excel</button></div></div>
+  return `<div class="bar"><div><strong>${n ? `${plural(n, 'asset')} loaded` : 'Connect the asset database'}</strong><small>${n ? 'Stored in this browser. Nothing is uploaded.' : 'Choose Database Epson.xlsx. It is read in this browser and is not uploaded.'}</small></div><div class="bar-actions"><button class="button secondary" data-act="import">Choose workbook</button><button class="button secondary" data-act="excel"${n ? '' : ' disabled'}>Export to Excel</button></div></div>
   <form id="pm" class="grid" novalidate><section class="card">
     <h2 class="section-title"><span class="step">01</span> Asset &amp; visit</h2>
     <div class="fields">
@@ -242,57 +227,15 @@ function submit(f) {
   go(wasEdit ? '#/job/' + encodeURIComponent(j.id) : '#/record'); scrollTo(0, 0);
 }
 
-// ---------- Schedule ----------
-let areaFilter = '';
-function visitRow(v) {
-  const c = contacts(v.machines);
-  return `<a class="visit" href="${visitLink(v)}"><span><strong>${e(v.customer)}</strong><span class="muted">${e(v.site)}</span></span><span>${e(models(v.machines))}</span><span class="muted">${c.length ? e(c[0].name) + '<br>' + e(c[0].phone) : '<span class="err">No contact number</span>'}</span>${visitPill(v)}</a>`;
-}
-function dayBlocks(vs) {
-  const days = {}; vs.forEach(v => (days[v.date] = days[v.date] || []).push(v));
-  return Object.entries(days).map(([d, list]) => `<div class="day"><div><time datetime="${d}">${P.DAYS[P.dow(d)]} ${P.fmtDate(d).slice(0, -5)}</time><span class="muted small">${[...new Set(list.map(v => v.area))].map(e).join('<br>')}</span></div><div>${list.map(visitRow).join('')}</div></div>`).join('');
-}
 const firstMonth = () => Math.max(P.monthIdx(data.settings.planStart || now), P.monthIdx(now));
-const yearMonths = y => Array.from({ length: 12 }, (_, i) => y * 12 + i);
-/* Links to the other calendar years that have PM dates. */
-function yearNav(y, link) { const ys = [...new Set(data.jobs.map(j => +j.date.slice(0, 4)))].sort(); return ys.length > 1 ? ys.map(x => `<a class="button${x === y ? '' : ' secondary'}" href="${link(x)}"${x === y ? ' aria-current="true"' : ''}>${x}</a>`).join('') : ''; }
-function schedule(mKey) {
-  if (!data.machines.length) return emptyState('PM schedule');
-  const sel = /^\d{4}-\d{2}$/.test(mKey) ? P.monthIdx(mKey + '-01') : firstMonth(), months = yearMonths(Math.floor(sel / 12));
-  const pick = data.jobs.filter(j => { const m = mach(j.machineId); return m && (!areaFilter || m.area === areaFilter); });
-  const late = visits(pick.filter(isLate)), inMonth = pick.filter(j => P.monthIdx(j.date) === sel && !isLate(j)), vs = visits(inMonth);
-  const next = visits(pick.filter(j => j.status === 'open' && j.date >= now))[0];
-  const year = Math.floor(sel / 12);
-  hero('PM schedule', next ? `Next visit: ${P.fmtDay(next.date)}, ${e(next.customer)}, ${e(next.site)}` : 'No visits planned');
-  return `<div class="bar"><div><strong>${P.monthLabel(sel)}: ${plural(vs.length, 'visit')}, ${plural(inMonth.length, 'machine')}</strong><small>${P.hasHolidays(year) ? 'Weekends and public holidays are skipped.' : `Moving public holidays for ${year} are not loaded. Check the dates, or add days off in Settings.`}</small></div>
-    <div class="bar-actions">${yearNav(year, y => `#/schedule/${y}-${y === Math.floor(firstMonth() / 12) ? P.monthKey(firstMonth()).slice(5) : '01'}`)}<select aria-label="Area" data-ch="area">${options([['', 'All areas'], ...areaNames()], areaFilter)}</select><button class="button secondary" data-act="excel">Export to Excel</button></div></div>
-  <div class="months">${months.map(i => { const js = pick.filter(j => P.monthIdx(j.date) === i), d = js.filter(P.isDone).length; return `<a href="#/schedule/${P.monthKey(i)}"${i === sel ? ' aria-current="true"' : ''}><b>${P.MONTHS[i % 12]}</b><span>${d ? `${d} of ${js.length} done` : js.length ? plural(js.length, 'unit') : 'None'}</span></a>`; }).join('')}</div>
-  ${late.length ? `<section class="card"><div class="card-head"><h2>Overdue</h2><span class="pill late">${plural(late.reduce((t, v) => t + v.jobs.length, 0), 'machine')}</span></div>${dayBlocks(late)}</section>` : ''}
-  <section class="card"><div class="card-head"><h2>${P.monthLabel(sel)}</h2></div>${vs.length ? dayBlocks(vs) : `<div class="empty">No ${late.length ? 'other ' : ''}visits this month.</div>`}</section>`;
-}
 const areaNames = () => { const have = new Set(data.machines.map(m => m.area)); return [...P.AREAS.map(a => a.name).filter(a => have.delete(a)), ...have]; };
-function emptyState(title) {
-  hero(title, box ? 'Open the asset database to start.' : 'Connect the asset database to start.');
-  if (boxWait) return '<section class="card"><div class="empty">Loading…</div></section>';
-  return `${box ? unlockCard() : ''}<div class="bar${box ? ' below' : ''}"><div><strong>${box ? 'Use your own file instead' : 'Connect the asset database'}</strong><small>Choose Database Epson.xlsx. It is read in this browser and is not uploaded.</small></div><div class="bar-actions"><button class="button secondary" data-act="import">Choose workbook</button><button class="button secondary" data-act="restore">Restore a backup</button></div></div>${box ? '' : '<section class="card"><div class="empty">No assets loaded yet.</div></section>'}`;
-}
 
-// ---------- Year plan ----------
+// ---------- Year plan (Excel sheet) ----------
 function yearRows() {
   const map = new Map();
   data.machines.filter(m => !m.retired).forEach(m => { const k = P.siteKey(m); if (!map.has(k)) map.set(k, { customer: m.customer, site: m.site, area: m.area, n: 0, cells: {} }); map.get(k).n++; });
   visits(data.jobs).forEach(v => { const r = map.get(v.customer + ' · ' + v.site), i = P.monthIdx(v.date); if (r) (r.cells[i] = r.cells[i] || []).push(v); });
   return [...map.values()].sort((a, b) => a.area.localeCompare(b.area) || P.placeOrder(a.site) - P.placeOrder(b.site) || a.customer.localeCompare(b.customer));
-}
-function year(arg) {
-  if (!data.machines.length) return emptyState('Year plan');
-  const y = +arg || Math.floor(firstMonth() / 12), months = yearMonths(y), rows = yearRows(); let area = '';
-  hero(`Year plan ${y}`, 'Every customer and the days their machines are due.');
-  return `<div class="bar"><div><strong>${plural(rows.length, 'site')}</strong><small>Each cell shows the day and, under it, the number of machines.</small></div><div class="bar-actions">${yearNav(y, x => '#/year/' + x)}<button class="button secondary" data-act="excel">Export to Excel</button></div></div>
-  <section class="card"><div class="scroll" tabindex="0" role="region" aria-label="Year plan"><table class="year"><thead><tr><th>Customer</th>${months.map(i => `<th>${P.MONTHS[i % 12]}</th>`).join('')}</tr></thead><tbody>${rows.map(r => {
-    const h = r.area !== area ? `<tr class="area"><th colspan="13">${e(area = r.area)}</th></tr>` : '';
-    return h + `<tr><td><b>${e(r.customer)}</b><br><span class="muted small">${e(r.site)}, ${plural(r.n, 'machine')}</span></td>${months.map(i => `<td>${(r.cells[i] || []).map(v => { const open = v.jobs.some(j => j.status === 'open'); return `<a href="${visitLink(v)}" class="${!open ? 'ok' : v.date < now ? 'late' : ''}" aria-label="${P.fmtDay(v.date)}, ${plural(v.jobs.length, 'machine')}">${P.DAYS[P.dow(v.date)]} ${+v.date.slice(8)}<small>${v.jobs.length}</small></a>`; }).join('')}</td>`).join('')}</tr>`;
-  }).join('')}</tbody></table></div></section>`;
 }
 
 // ---------- Visit ----------
@@ -300,7 +243,7 @@ function visit(key) {
   const v = visits(data.jobs).find(x => x.key === key);
   if (!v) return notFound();
   const c = contacts(v.machines), open = v.jobs.filter(j => j.status === 'open'), off = P.dayOff(v.date, P.stateOf(v.region), data.settings.daysOff);
-  hero(v.customer, `${back('#/schedule/' + v.date.slice(0, 7), 'Schedule')} · ${e(v.site)} · ${P.fmtDay(v.date)}`);
+  hero(v.customer, `${v.machines.length === 1 ? back('#/machine/' + v.machines[0].id, v.machines[0].serial) : back('#/machines', 'Machines')} · ${e(v.site)} · ${P.fmtDay(v.date)}`);
   return `<div class="bar"><div><strong>${c.length ? c.map(x => `${e(x.name)} ${e(x.phone)}`).join(' / ') : 'No contact number'}</strong><small>${off ? `This date is not a working day: ${e(off)}.` : c.length ? 'Confirm the date with the customer before you go.' : 'Add it on the machine page.'}</small></div>
     <div class="bar-actions">${c.map(x => `<a class="button secondary" href="tel:${x.phone}">Call ${e(x.name)}</a><a class="button secondary" target="_blank" rel="noopener" href="https://wa.me/6${x.phone}?text=${encodeURIComponent(`Hi ${x.name}, we would like to service the Epson printer${v.machines.length > 1 ? 's' : ''} at ${v.customer} (${v.site}) on ${P.fmtDay(v.date)}. Is this date OK for you?`)}">WhatsApp ${e(x.name)}</a>`).join('')}${open.length ? `<button class="button secondary" data-act="move" data-k="${e(key)}">Change date</button>` : ''}<button class="button secondary" data-act="printVisit" data-k="${e(key)}">Print forms</button></div></div>
   <section class="card"><div class="card-head"><h2>${plural(v.jobs.length, 'machine')}</h2>${visitPill(v)}</div><div class="scroll"><table class="cards"><thead><tr><th>Location</th><th>Model</th><th>Serial number</th><th>Warranty</th><th>PM</th><th></th></tr></thead><tbody>${v.jobs.map((j, i) => { const m = v.machines[i], id = e(encodeURIComponent(j.id)); return `<tr><td><b>${e(m.location)}</b></td><td>${e(m.model)}</td><td><a href="#/machine/${m.id}">${e(m.serial)}</a></td><td data-l="Warranty">${warrantyPill(m)}</td><td data-l="PM">${jobPill(j)}</td><td><div class="actions">${j.status === 'open' ? `<button class="button danger" data-act="skip" data-k="${e(j.id)}" aria-label="Skip PM for ${e(m.model)}, ${e(m.location)}">Skip</button><a class="button" href="#/record/${id}">${started(j) ? 'Continue' : 'Record visit'}</a>` : `<a class="button secondary" href="#/job/${id}">View</a>`}</div></td></tr>`; }).join('')}</tbody></table></div></section>`;
@@ -310,7 +253,7 @@ function jobPill(j) {
   if (j.status === 'skipped') return '<span class="pill">Skipped</span>';
   return isLate(j) ? '<span class="pill late">Overdue</span>' : started(j) ? '<span class="pill warn">In progress</span>' : '<span class="pill">Planned</span>';
 }
-function notFound() { hero('Not found'); return `<section class="card"><div class="empty">This item was moved or removed. ${back('#/schedule', 'Go to the schedule')}</div></section>`; }
+function notFound() { hero('Not found'); return `<section class="card"><div class="empty">This item was moved or removed. ${back('#/machines', 'Go to machines')}</div></section>`; }
 
 // ---------- Saved report ----------
 function jobView(id) {
@@ -329,7 +272,6 @@ let q = '', wf = 'all';
 const TESTS = { all: ['All', () => 1], active: ['Warranty active', m => P.warranty(m, now).key === 'active'], expired: ['Warranty expired', m => P.warranty(m, now).key === 'expired'], soon: ['Expiring in 90 days', m => P.warranty(m, now).key === 'soon'], unknown: ['No warranty date', m => P.warranty(m, now).key === 'unknown'], info: ['Missing details', m => P.missingInfo(m).length], follow: ['Needs follow-up', m => { const j = lastVisit(m.id); return j && j.report.result !== 'ok'; }], retired: ['Removed', m => m.retired] };
 const pool = f => data.machines.filter(m => (f === 'retired' || !m.retired) && TESTS[f][1](m));
 function machines(arg) {
-  if (!data.machines.length) return emptyState('Machines');
   if (TESTS[arg]) wf = arg;
   const n = pool('all').length;
   hero('Machines', 'Warranty, contacts and PM dates for every asset.');
@@ -352,7 +294,7 @@ function machineView(id) {
   hero(`${m.customer}, ${m.location}`, `${back('#/machines', 'Machines')} · ${e(m.model)} · ${e(m.serial)}`);
   return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details complete'}</strong><small>PM every ${plural(P.intervalOf(m, data.settings), 'month')}</small></div><div class="bar-actions">${m.retired ? `<button class="button secondary" data-act="unretire" data-k="${id}">Return to schedule</button>` : `<a class="button" href="#/record/${id}">Record visit</a>`}<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}</div></div>
   <section class="card"><h2 class="section-title">Asset details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Contact', e(m.contact)], ['Warranty start', P.fmtDate(m.start)], ['Warranty expiry', `${P.fmtDate(m.expiry) || 'No date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty page limit', num(m.pageLimit)], read.length && ['Last page counter', num(read.at(-1).report.pages)], avg && ['Average pages a month', avg], info.box && ['Maintenance box code', info.box], info.rollers && ['Paper feed roller codes', info.rollers, true]], 'three')}</section>
-  <section class="card"><h2 class="section-title">PM dates</h2>${js.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Planned</th><th>Status</th><th>Completed</th><th>Page counter</th><th>Technician</th></tr></thead><tbody>${js.map(j => { const d = j.status === 'done', l = e(encodeURIComponent(j.id)); return `<tr><td><a href="#/${j.status === 'open' ? 'record' : 'job'}/${l}">${P.fmtDay(j.date)}</a></td><td>${jobPill(j)}</td><td${d ? ' data-l="Completed"' : ''}>${d ? P.fmtDate(j.doneOn) : ''}</td><td${d ? ' data-l="Page counter"' : ''}>${d ? num(j.report.pages) || 'Not recorded' : ''}</td><td>${d ? e(j.report.tech) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No PM dates.</div>'}</section>`;
+  <section class="card"><h2 class="section-title">PM dates</h2>${js.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Planned</th><th>Status</th><th>Completed</th><th>Page counter</th><th>Technician</th></tr></thead><tbody>${js.map(j => { const d = j.status === 'done', l = e(encodeURIComponent(j.id)); return `<tr><td><a href="${j.status === 'open' ? e(visitLink({ key: j.date + '|' + P.siteKey(m) })) : '#/job/' + l}">${P.fmtDay(j.date)}</a></td><td>${jobPill(j)}</td><td${d ? ' data-l="Completed"' : ''}>${d ? P.fmtDate(j.doneOn) : ''}</td><td${d ? ' data-l="Page counter"' : ''}>${d ? num(j.report.pages) || 'Not recorded' : ''}</td><td>${d ? e(j.report.tech) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No PM dates.</div>'}</section>`;
 }
 async function machineDialog(m) {
   const isNew = !m; m = m || { customer: '', region: '', location: '', model: '', serial: '', start: '', expiry: '', contact: '' };
@@ -384,7 +326,7 @@ function settings() {
   hero('Settings', 'PM intervals, visit months, forms and backups.');
   return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button><button class="button secondary" data-act="import">Choose workbook</button></div></div>
   <section class="card"><h2 class="section-title">Printed forms</h2><form id="co"><div class="fields">${field('Company name', 'company', s.company)}${field('Technicians', 'technicians', s.technicians.join(', '), '', 'Separate names with commas.')}</div><div class="actions after"><button class="button">Save</button></div></form></section>
-  ${data.machines.length && window.LOCK.ready() ? `<section class="card"><div class="card-head"><h2>Save the database to GitHub</h2><span class="help">${box ? `Last saved ${savedDay(box.saved)}` : ''}</span></div><p class="muted">Do this after you add or change machines. Saved visits are not included.</p>
+  ${data.machines.length && window.LOCK.ready() ? `<section class="card"><div class="card-head"><h2>Save the database to GitHub</h2><span class="help">${box ? `Last saved ${savedDay(box.saved)}` : ''}</span></div><p class="muted">Do this after you add or change machines. Saved visits are not included. When a newer database is on GitHub, its machine details replace the ones on this device.</p>
     <form id="lock" class="after"><div class="field"><label for="f_newpw">Password for the file</label><input id="f_newpw" name="newpw" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="help">Use the current password, or a new one to change it. Every technician needs this password.</div></div>${showBox}<p class="err" role="alert" id="lockerr"></p>
     <div class="actions"><button class="button">1. Download locked file</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub</a></div><p class="help after">On GitHub, drop in the file with the name <b>database.json</b> and choose Commit changes.</p></form></section>` : ''}
   ${data.machines.length ? `<form id="plan" class="card"><div class="card-head"><h2>PM plan</h2><span class="help">Finished, overdue and hand-moved visits stay as they are.</span></div>
@@ -489,13 +431,15 @@ document.addEventListener('input', ev => {
   }
   const info = $('#dinfo'); if (info && ev.target.name === 'date') { const d = ev.target.value, js = data.jobs.filter(j => j.date === d && j.status === 'open'); info.textContent = d ? `${P.fmtDay(d)}${P.dayOff(d, '', data.settings.daysOff) ? ' is ' + P.dayOff(d, '', data.settings.daysOff) : ''}. ${js.length ? plural(js.length, 'machine') + ' already planned that day.' : 'Nothing else planned.'}` : ''; }
 });
-document.addEventListener('change', ev => { if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.dataset.ch === 'area') { areaFilter = ev.target.value; render(); } });
+document.addEventListener('change', ev => { if (ev.target.id === 'asset') pickAsset(ev.target.value); });
 
 // ---------- Router ----------
 const go = h => { if (location.hash === h) render(); else location.hash = h; };
-const routes = { dashboard, database, record, schedule, year, visit, job: jobView, machines, machine: machineView, settings };
-const TAB = { database: 'dashboard', visit: 'schedule', job: 'record', machine: 'machines' };
+const routes = { dashboard, record, visit, job: jobView, machines, machine: machineView, settings };
+const TAB = { visit: 'machines', job: 'record', machine: 'machines' };
 function render() {
+  document.body.classList.toggle('locked', !unlocked);
+  if (!unlocked) { $('#view').innerHTML = gate(); return; }
   const [, r = 'dashboard', arg] = location.hash.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
   const name = routes[r] ? r : 'dashboard';
   $('#view').innerHTML = routes[name](arg);
@@ -505,7 +449,7 @@ function render() {
   formJob = '';
 }
 const page = u => (u.split('#/')[1] || '').split('/')[0];
-/* Changing month, year or filter keeps the scroll position. */
-window.addEventListener('hashchange', ev => { const same = page(ev.oldURL) === page(ev.newURL) && /^(schedule|year|machines)$/.test(page(ev.newURL)); render(); if (!same) { scrollTo(0, 0); $('#title').focus({ preventScroll: true }); } });
-load(); render(); if (boxWait) findBox();
+/* Changing the filter keeps the scroll position. */
+window.addEventListener('hashchange', ev => { const same = page(ev.oldURL) === page(ev.newURL) && page(ev.newURL) === 'machines'; render(); if (!same) { scrollTo(0, 0); $('#title').focus({ preventScroll: true }); } });
+load(); fetching = fetchBox(); render(); $('#f_pw').focus();
 })();
