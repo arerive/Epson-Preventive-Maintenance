@@ -1,0 +1,319 @@
+/* Planning rules, CSV import and warranty logic. No DOM access, so it can run in Node tests. */
+(function (root) {
+'use strict';
+
+// ---------- Dates (ISO yyyy-mm-dd strings everywhere) ----------
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const pad = n => String(n).padStart(2, '0');
+const utc = iso => new Date(iso + 'T00:00:00Z');
+const isoOf = d => d.toISOString().slice(0, 10);
+const addDays = (iso, n) => { const d = utc(iso); d.setUTCDate(d.getUTCDate() + n); return isoOf(d); };
+const daysBetween = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
+const dow = iso => utc(iso).getUTCDay();
+const monthIdx = iso => +iso.slice(0, 4) * 12 + +iso.slice(5, 7) - 1;       // absolute month number
+const monthKey = idx => Math.floor(idx / 12) + '-' + pad(idx % 12 + 1);
+const monthLabel = idx => MONTHS[idx % 12] + ' ' + Math.floor(idx / 12);
+const fmtDate = iso => iso ? `${+iso.slice(8)} ${MONTHS[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}` : '';
+const fmtDay = iso => iso ? `${DAYS[dow(iso)]} ${fmtDate(iso)}` : '';
+function today() { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+// ---------- Models ----------
+// Part codes come from Epson user guides and product sheets; some are from the US/EU/AU editions.
+// `interval` (months) is this app's starting assumption, not an Epson figure. Edit it in Settings.
+const AMC = { interval: 3, box: 'C12C937181', rollers: 'Cassette C12C937321 (300,000 pages), paper tray C12C937361 (100,000), ADF C12C937341 (200,000)' };
+const WFC8 = { interval: 6, box: 'C13T671400', rollers: '' };
+const MODELS = {
+  'AM-C4000': AMC, 'AM-C5000': AMC, 'AM-C6000': AMC,
+  'WF-M21000': { interval: 3, box: 'C13T671300', rollers: 'Cassette C12C935961' },
+  'AM-C400': { interval: 6, box: 'C12C937201', rollers: 'Cassette C12C937631, paper tray C12C937651, ADF C12C937611' },
+  'WF-C878R': WFC8, 'WF-C879R': WFC8, 'EM-C8101': WFC8,
+  'WF-C579R': { interval: 6, box: 'T6716 (C13T671600)', rollers: '' },
+  'WF-M5899': { interval: 6, box: 'C12C938211', rollers: 'Cassette A C12C938261, cassette B C12C938281' },
+  'EM-C800': { interval: 6, box: 'C12C938211', rollers: '' },
+  'L15180': { interval: 6, box: 'C9345 (C12C934591)', rollers: '' },
+};
+const modelInfo = m => MODELS[m] || { interval: 6, box: '', rollers: '' };
+
+// ---------- Checklist ----------
+const CHECKLIST = [
+  { group: 'Before you start', items: [
+    ['ask', 'Ask the user about jams, lines, colour or scan problems since the last visit'],
+    ['errors', 'Check the control panel for warnings and error messages'],
+  ]},
+  { group: 'Print quality', items: [
+    ['nozzle', 'Print a nozzle check. If there are gaps, run head cleaning and print it again'],
+    ['align', 'Check text and lines are straight and sharp. Align the print head if not'],
+  ]},
+  { group: 'Scanner and document feeder', items: [
+    ['glass', 'Clean the scanner glass and the narrow ADF glass strip'],
+    ['adf', 'Clean the ADF rollers with a soft damp cloth and let them dry. No alcohol or thinner'],
+    ['copy', 'Copy a page from the glass and from the ADF. No lines or marks'],
+  ]},
+  { group: 'Paper path', items: [
+    ['jam', 'Open the covers and remove paper scraps and dust'],
+    ['rollers', 'Clean the paper feed rollers and check them for wear'],
+    ['counter', 'Check the roller counter. Reset it only if rollers were replaced'],
+    ['cassette', 'Check every cassette: edge guides, paper size setting, dry paper'],
+    ['duplex', 'Print a two-sided page from each cassette without a jam'],
+  ]},
+  { group: 'Ink and maintenance box', items: [
+    ['ink', 'Check ink levels and spare stock on site'],
+    ['box', 'Check the maintenance box. The printer stops when it is full'],
+  ]},
+  { group: 'System', items: [
+    ['firmware', 'Check the firmware is up to date'],
+    ['network', 'Test network printing and scan to folder or email'],
+    ['password', 'Check the administrator password is not the default (serial number)'],
+  ]},
+  { group: 'Finish', items: [
+    ['outside', 'Clean the panel and covers. Check the power cable and space around the printer'],
+    ['demo', 'Show the user the test print and explain any problem found'],
+  ]},
+];
+const CHECK_IDS = CHECKLIST.flatMap(g => g.items.map(i => i[0]));
+
+// ---------- Areas ----------
+// Places are listed in driving order so neighbouring sites land on the same day.
+// trip: outstation, keep the days together inside one working week. dayPerState: long drive between states, never mix them in a day.
+const AREAS = [
+  { name: 'PJ, Damansara & Sungai Buloh', places: ['PJ', 'Petaling Jaya', 'Damansara', 'Sungai Buloh'] },
+  { name: 'Shah Alam, Klang & Puchong', places: ['Puchong', 'Subang Jaya', 'Shah Alam', 'Kota Kemuning', 'Setia Alam', 'Klang'] },
+  { name: 'KL North & Gombak', places: ['Segambut', 'Kepong', 'Sentul', 'Setapak', 'Gombak'] },
+  { name: 'KL Central & South', places: ['Kuala Lumpur', 'Bangsar', 'Kuchai', 'Residensi Pitta', 'Cheras', 'Pandan Indah'] },
+  { name: 'Selangor South & others', places: ['Seri Kembangan', 'Balakong', 'Kajang', 'KSSA', 'Suria Harmoni'] },
+  { name: 'Melaka & Negeri Sembilan', trip: true, places: ['N9', 'Negeri Sembilan', 'Seremban', 'Alor Gajah', 'BBSU', 'Batu Berendam', 'Bukit Piatu', 'Melaka', 'Jasin'] },
+  { name: 'Johor', trip: true, places: ['Johor', 'JB', 'Johor Bahru', 'Tebrau'] },
+  { name: 'Penang, Perak & Cameron', trip: true, dayPerState: true, places: ['Cameron', 'Perak', 'Ipoh', 'Bukit Mertajam', 'Penang'] },
+];
+const REGION_AREA = {
+  'selangor': 'Selangor South & others', 'shah alam': 'Shah Alam, Klang & Puchong', 'kuala lumpur': 'KL Central & South',
+  'cheras': 'KL Central & South', 'johor': 'Johor', 'penang': 'Penang, Perak & Cameron', 'perak': 'Penang, Perak & Cameron',
+  'pahang': 'Penang, Perak & Cameron', 'melaka': 'Melaka & Negeri Sembilan', 'n9': 'Melaka & Negeri Sembilan',
+  'negeri sembilan': 'Melaka & Negeri Sembilan',
+};
+const REGION_STATE = { 'cheras': 'KL', 'kuala lumpur': 'KL', 'shah alam': 'Selangor', 'negeri sembilan': 'N9' };
+const PLACE = {};
+AREAS.forEach((a, ai) => a.places.forEach((p, pi) => { PLACE[p.toLowerCase()] = { area: a.name, order: ai * 100 + pi }; }));
+const stateOf = region => REGION_STATE[(region || '').toLowerCase()] || region || '';
+
+/* A location is either a place (Puchong) or a department inside one building (Finance).
+   Departments share a site, so their machines are serviced in one visit. */
+function locate(region, location) {
+  const p = PLACE[(location || '').toLowerCase()];
+  if (p) return { area: p.area, site: location };
+  return { area: REGION_AREA[(region || '').toLowerCase()] || region || 'Other', site: region || location || '' };
+}
+const placeOrder = site => (PLACE[(site || '').toLowerCase()] || { order: 9999 }).order;
+const siteKey = m => m.customer + ' · ' + m.site;
+
+// ---------- Holidays ----------
+const H = (d, name, states) => ({ d, name, states });
+const YEARLY = [
+  H('01-01', "New Year's Day", ['KL','Selangor','Melaka','N9','Pahang','Perak','Penang']), H('02-01', 'Federal Territory Day', ['KL']),
+  H('05-01', 'Labour Day'), H('08-31', 'National Day'), H('09-16', 'Malaysia Day'), H('12-25', 'Christmas Day'),
+];
+const MOVING = {
+  2027: [
+    H('01-06', 'Israk and Mikraj', ['N9']), H('01-14', 'Birthday of the Yang di-Pertuan Besar', ['N9']),
+    H('01-22', 'Thaipusam', ['KL','Selangor','Johor','N9','Perak','Penang']),
+    H('02-06', 'Chinese New Year'), H('02-07', 'Chinese New Year'),
+    H('02-08', 'Chinese New Year holiday / first day of Ramadan'), H('02-09', 'Chinese New Year replacement', ['Johor']),
+    H('02-24', 'Nuzul Al-Quran', ['KL','Selangor','Pahang','Perak','Penang']),
+    H('03-10', 'Hari Raya Aidilfitri'), H('03-11', 'Hari Raya Aidilfitri'), H('03-12', 'Hari Raya Aidilfitri', ['Melaka']),
+    H('03-23', "Sultan of Johor's Birthday", ['Johor']), H('05-17', 'Hari Raya Haji'), H('05-20', 'Wesak Day'),
+    H('06-07', "Agong's Birthday"), H('06-08', 'Awal Muharram replacement'),
+    H('07-07', 'George Town World Heritage Day', ['Penang']), H('07-12', 'Hari Hol replacement', ['Johor']),
+    H('07-30', "Sultan of Pahang's Birthday", ['Pahang']), H('08-16', 'Maulidur Rasul replacement'),
+    H('08-24', "Governor of Melaka's Birthday", ['Melaka']), H('10-28', 'Deepavali'), H('11-05', "Sultan of Perak's Birthday", ['Perak']),
+  ],
+};
+const hasHolidays = year => !!MOVING[year];
+/* Reason a date is not a working day in a state, or '' if it is. */
+function dayOff(iso, state, extra) {
+  const w = dow(iso);
+  if (w === 0 || w === 6) return w ? 'Saturday' : 'Sunday';
+  const md = iso.slice(5);
+  const h = [...YEARLY, ...(MOVING[iso.slice(0, 4)] || [])].find(x => x.d === md && (!x.states || x.states.includes(state)));
+  if (h) return h.name;
+  return (extra || []).includes(iso) ? 'Day off (Settings)' : '';
+}
+
+// ---------- CSV import ----------
+function parseCSV(text) {
+  const rows = []; let row = [], f = '', q = false;
+  text = text.replace(/^\uFEFF/, '');
+  const sep = (text.split(/\r?\n/)[0].match(/;/g) || []).length > (text.split(/\r?\n/)[0].match(/,/g) || []).length ? ';' : ',';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === sep) { row.push(f); f = ''; }
+    else if (c === '\n') { row.push(f.replace(/\r$/, '')); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f || row.length) { row.push(f.replace(/\r$/, '')); rows.push(row); }
+  return rows.map(r => r.map(x => x.trim())).filter(r => r.some(Boolean));
+}
+const DATE_RE = /(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/;
+/* The database mixes month/day/year with a few day/month/year cells. The column's majority decides
+   the order; a value that is impossible in that order is read the other way round. */
+function dateOrder(values) {
+  let d = 0, m = 0;
+  values.forEach(v => { const x = DATE_RE.exec(v || ''); if (x) { if (+x[1] > 12) d++; if (+x[2] > 12) m++; } });
+  return d > m ? 'dmy' : 'mdy';
+}
+function parseDate(v, order) {
+  let x = /(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); if (x) return x[0];
+  x = DATE_RE.exec(v || ''); if (!x) return '';
+  let [a, b] = order === 'dmy' ? [+x[2], +x[1]] : [+x[1], +x[2]];
+  if (a > 12) [a, b] = [b, a];
+  const iso = `${x[3]}-${pad(a)}-${pad(b)}`;
+  return a >= 1 && a <= 12 && b >= 1 && b <= new Date(Date.UTC(+x[3], a, 0)).getUTCDate() ? iso : '';
+}
+function parsePageLimit(v) { const x = /([\d.,]+)\s*mil/i.exec(v || ''); return x ? Math.round(parseFloat(x[1].replace(',', '.')) * 1e6) : 0; }
+function parseContacts(raw) {
+  const out = []; let last = 0; const re = /0\d[\d\- ]{6,11}\d/g; let x;
+  while ((x = re.exec(raw || ''))) {
+    const name = raw.slice(last, x.index).replace(/^[\s\/|,]+/, '').replace(/(\s*[|,]|\s+l)\s*$/, '').trim();
+    out.push({ name, phone: x[0].replace(/\D/g, '') }); last = x.index + x[0].length;
+  }
+  return out;
+}
+const HEADERS = {
+  no: /^no\.?$/i, customer: /end user|customer|company/i, region: /region|state/i, location: /location|dept|department/i, model: /model/i,
+  serial: /serial/i, start: /start/i, expiry: /expir|end date/i, contact: /pic|contact|phone/i,
+};
+function machinesFromCSV(text) {
+  const rows = parseCSV(text);
+  const h = rows.findIndex(r => r.some(c => HEADERS.serial.test(c)));
+  if (h < 0) throw new Error('No "Serial Number" column found. Keep the header row from your database when saving as CSV.');
+  const col = {};
+  for (const k in HEADERS) col[k] = rows[h].findIndex(c => HEADERS[k].test(c.replace(/\s+/g, ' ')));
+  const missing = ['customer', 'model'].filter(k => col[k] < 0);
+  if (missing.length) throw new Error('Missing column: ' + missing.map(k => k === 'customer' ? 'End User' : 'Model').join(', '));
+  const body = rows.slice(h + 1), at = (r, k) => (col[k] < 0 ? '' : r[col[k]] || '');
+  const so = dateOrder(body.map(r => at(r, 'start'))), eo = dateOrder(body.map(r => at(r, 'expiry')));
+  const seen = new Set(), machines = [], skipped = [];
+  body.forEach((r, i) => {
+    const serial = at(r, 'serial').toUpperCase().replace(/\s/g, '');
+    if (!serial || !at(r, 'customer') || seen.has(serial)) { skipped.push({ row: h + i + 2, why: serial ? (seen.has(serial) ? 'serial number repeated' : 'no customer') : 'no serial number' }); return; }
+    seen.add(serial);
+    const region = at(r, 'region'), location = at(r, 'location');
+    machines.push({ id: serial, no: at(r, 'no'), customer: at(r, 'customer'), region, location, ...locate(region, location),
+      model: at(r, 'model').toUpperCase(), serial, start: parseDate(at(r, 'start'), so), expiry: parseDate(at(r, 'expiry'), eo),
+      pageLimit: parsePageLimit(at(r, 'expiry')), contact: at(r, 'contact') });
+  });
+  return { machines, skipped };
+}
+
+// ---------- Warranty ----------
+function warranty(m, now) {
+  if (!m.expiry) return { key: 'unknown', label: 'No date' };
+  const left = daysBetween(now, m.expiry);
+  if (left < 0) return { key: 'expired', label: 'Expired', left };
+  return left <= 90 ? { key: 'soon', label: `${left} day${left === 1 ? '' : 's'} left`, left } : { key: 'active', label: 'Active', left };
+}
+const missingInfo = m => [!m.start && 'warranty start', !m.expiry && 'warranty end', !parseContacts(m.contact).length && 'contact number'].filter(Boolean);
+
+// ---------- Planning ----------
+const defaultSettings = () => ({ intervals: {}, areaMonth: {}, perDay: 8, visitsPerDay: 3, planStart: '', company: '', technicians: [], daysOff: [] });
+const intervalOf = (m, s) => +m.interval || +s.intervals[m.model] || modelInfo(m.model).interval;
+
+/* Give each area without a month (0-5 = Jan-Jun) the month that keeps the busiest month as light as possible. */
+function assignAreaMonths(machines, s) {
+  const by = {}; machines.forEach(m => (by[m.area] = by[m.area] || []).push(m));
+  const load = Array(12).fill(0);
+  const cells = (ms, p) => { const l = Array(12).fill(0); ms.forEach(m => { const k = intervalOf(m, s); for (let i = 0; i < 12; i++) if (((i - p) % k + k) % k === 0) l[i]++; }); return l; };
+  const add = (a, p) => cells(by[a], p).forEach((n, i) => { load[i] += n; });
+  Object.keys(by).filter(a => s.areaMonth[a] != null).forEach(a => add(a, +s.areaMonth[a]));
+  Object.keys(by).filter(a => s.areaMonth[a] == null).sort((a, b) => by[b].length - by[a].length || a.localeCompare(b)).forEach(a => {
+    let best = 0, score = Infinity;
+    for (let p = 0; p < 6; p++) { const v = cells(by[a], p).reduce((t, n, i) => t + (n + load[i]) ** 2, 0); if (v < score) { score = v; best = p; } }
+    s.areaMonth[a] = best; add(a, best);
+  });
+}
+
+/* Build or extend the 12-month plan.
+   keepOpen: leave every existing date alone and only add what is missing.
+   Otherwise future dates are rebuilt; finished, overdue and hand-moved jobs always stay. */
+function plan(data, now, { keepOpen = false } = {}) {
+  const s = data.settings;
+  if (!s.planStart) s.planStart = monthKey(monthIdx(now) + 1) + '-01';
+  const from = s.planStart > addDays(now, 1) ? s.planStart : addDays(now, 1);
+  const active = data.machines.filter(m => !m.retired);
+  const ids = new Set(active.map(m => m.id));
+  assignAreaMonths(active, s);
+  const jobs = data.jobs.filter(j => j.status !== 'open' || (ids.has(j.machineId) && (keepOpen || j.pinned || j.date <= now)));
+  const byMachine = {}; jobs.forEach(j => (byMachine[j.machineId] = byMachine[j.machineId] || []).push(j));
+  const first = monthIdx(from), last = Math.max(monthIdx(s.planStart), monthIdx(now)) + 11;
+
+  for (let mi = first; mi <= last; mi++) {
+    const due = active.filter(m => {
+      const k = intervalOf(m, s), p = +s.areaMonth[m.area];
+      if ((((mi - p) % k) + k) % k !== 0) return false;
+      return !(byMachine[m.id] || []).some(j => Math.abs(monthIdx(j.slot + '-01') - mi) < Math.max(1, k / 2));
+    });
+    if (!due.length) continue;
+    const newJob = (m, date) => { const j = { id: `${m.id}@${monthKey(mi)}`, machineId: m.id, slot: monthKey(mi), date, status: 'open' }; jobs.push(j); };
+    // Join a visit already booked at the same site this month.
+    const booked = {};
+    jobs.filter(j => j.slot === monthKey(mi) && j.status === 'open' && j.date > now).forEach(j => { const m = active.find(x => x.id === j.machineId); if (m) booked[siteKey(m)] = j.date; });
+    const rest = due.filter(m => { const d = booked[siteKey(m)]; if (d) newJob(m, d); return !d; });
+
+    // Fill days area by area, neighbours together.
+    const areas = [...new Set(rest.map(m => m.area))].sort((a, b) => placeOrder((AREAS.find(x => x.name === a) || { places: [''] }).places[0]) - placeOrder((AREAS.find(x => x.name === b) || { places: [''] }).places[0]));
+    const blocks = areas.map(a => {
+      const def = AREAS.find(x => x.name === a) || {};
+      const sites = {}; rest.filter(m => m.area === a).forEach(m => (sites[siteKey(m)] = sites[siteKey(m)] || []).push(m));
+      const days = []; let cur = null;
+      Object.values(sites).sort((x, y) => placeOrder(x[0].site) - placeOrder(y[0].site) || x[0].customer.localeCompare(y[0].customer)).forEach(ms => {
+        for (let i = 0; i < ms.length; i += s.perDay) {
+          const part = ms.slice(i, i + s.perDay);
+          if (!cur || cur.n + part.length > s.perDay || cur.visits >= s.visitsPerDay || (def.dayPerState && cur.ms[0].region !== part[0].region)) { cur = { n: 0, visits: 0, ms: [] }; days.push(cur); }
+          cur.ms.push(...part); cur.n += part.length; cur.visits++;
+        }
+      });
+      return Object.assign(days, { trip: !!def.trip });
+    });
+    const work = []; for (let d = monthKey(mi) + '-01'; monthIdx(d) === mi; d = addDays(d, 1)) if (d >= from && !dayOff(d, '', s.daysOff)) work.push(d);
+    if (!work.length) continue;
+    const used = new Set(jobs.filter(j => j.status === 'open' && monthIdx(j.date) === mi).map(j => j.date));
+    const total = blocks.reduce((t, b) => t + b.length, 0), gap = Math.max(0, Math.floor((work.length - total) / (blocks.length + 1)));
+    let w = 0;
+    blocks.forEach(days => {
+      w += gap;
+      const freeFor = day => { const states = [...new Set(day.ms.map(m => stateOf(m.region)))]; return d => states.every(st => !dayOff(d, st, s.daysOff)); };
+      if (days.trip) {
+        const fits = i => days.every((day, n) => work[i + n] === addDays(work[i], n) && freeFor(day)(work[i + n]) && !used.has(work[i + n]));
+        const starts = work.map((_, i) => i).filter(fits);
+        if (starts.length) w = starts.find(i => i >= w) ?? starts[starts.length - 1];
+      }
+      days.forEach(day => {
+        const free = freeFor(day);
+        let k = w; while (k < work.length && !(free(work[k]) && !used.has(work[k]))) k++;
+        if (k >= work.length) { k = work.findIndex(d => free(d) && !used.has(d)); if (k < 0) k = Math.max(0, work.findIndex(free)); } else w = k + 1;
+        used.add(work[k]); day.ms.forEach(m => newJob(m, work[k]));
+      });
+    });
+  }
+  data.jobs = jobs.sort((a, b) => a.date.localeCompare(b.date));
+  return data;
+}
+
+/* Add or update machines by serial number. PM history is kept. */
+function mergeMachines(data, incoming) {
+  let added = 0, updated = 0;
+  incoming.forEach(m => {
+    const i = data.machines.findIndex(x => x.id === m.id);
+    if (i < 0) { data.machines.push(m); added++; } else { data.machines[i] = { ...data.machines[i], ...m, interval: data.machines[i].interval }; updated++; }
+  });
+  return { added, updated };
+}
+const emptyData = () => ({ version: 1, machines: [], jobs: [], settings: defaultSettings() });
+
+const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, CHECKLIST, CHECK_IDS, AREAS,
+  stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, warranty, missingInfo,
+  defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, emptyData };
+if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PM = api;
+})(typeof window !== 'undefined' ? window : globalThis);

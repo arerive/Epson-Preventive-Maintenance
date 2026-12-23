@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arif PM</title>
+<link rel="stylesheet" href="src/styles.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/schedule">Arif PM</a>
+  <nav aria-label="Main">
+    <a href="#/schedule">Schedule</a>
+    <a href="#/year">Year plan</a>
+    <a href="#/machines">Machines</a>
+    <a href="#/settings">Settings</a>
+  </nav>
+</header>
+<div id="notice" role="alert" hidden></div>
+<main id="view" tabindex="-1"><p>If this message stays, this viewer cannot run the planner. Download the file, then open it in Chrome or Edge.</p></main>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status"></div>
+<div id="print" aria-hidden="true"></div>
+<!--SEED-->
+<script src="src/core.js"></script>
+<script src="src/xlsx.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>

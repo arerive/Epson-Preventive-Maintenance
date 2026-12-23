@@ -1,0 +1,63 @@
+// Made-up customers only: this repository is public.
+const test = require('node:test'), assert = require('node:assert');
+const P = require('../src/core.js'), X = require('../src/xlsx.js');
+const NOW = '2026-12-23';
+const csv = `No,End User,Region,Location,Model,Serial Number,Warranty Start Date,Expired Date,PIC Contact Number
+1,Kedai A,Selangor,Puchong,WF-C579R,S001,1/10/2025,1/10/2026,Ali | 0121112222 / Siti | 01133334444
+2,Firma B,Kuala Lumpur,Admin,WF-M21000,S002,12/27/2024,27/12/2028 / 3 MIL Pages,Tan l 012-3334445
+3,Firma B,Kuala Lumpur,Finance,WF-M5899,S003,12/27/2024,12/27/2025,
+4,"Kilang C, JB",Johor,JB,AM-C4000,S004,,,Lim | 0125556666
+5,Gudang D,Penang,Penang,EM-C800,S005,2/3/2026,2/2/2031,Raj | 0127778888
+5,Gudang D,Penang,Penang,EM-C800,S005,2/3/2026,2/2/2031,Raj | 0127778888`;
+const make = () => { const d = P.emptyData(); P.mergeMachines(d, P.machinesFromCSV(csv).machines); return P.plan(d, NOW); };
+
+test('reads the database columns, mixed dates and page limits', () => {
+  const { machines: m, skipped } = P.machinesFromCSV(csv);
+  assert.equal(m.length, 5); assert.equal(skipped[0].why, 'serial number repeated');
+  assert.equal(m[0].expiry, '2026-01-10'); assert.equal(m[1].expiry, '2028-12-27'); assert.equal(m[1].pageLimit, 3e6);
+  assert.equal(m[3].customer, 'Kilang C, JB');
+  assert.deepEqual(P.parseContacts(m[0].contact), [{ name: 'Ali', phone: '0121112222' }, { name: 'Siti', phone: '01133334444' }]);
+  assert.deepEqual(P.parseContacts(m[1].contact), [{ name: 'Tan', phone: '0123334445' }]);
+  assert.equal(P.siteKey(m[1]), P.siteKey(m[2]), 'departments share one site');
+});
+test('day-first columns are detected', () => {
+  assert.equal(P.parseDate('5/1/2026', P.dateOrder(['25/1/2026', '5/1/2026'])), '2026-01-05');
+  assert.equal(P.parseDate('31/2/2026', 'dmy'), '');
+});
+test('warranty status', () => {
+  const s = x => P.warranty({ expiry: x }, NOW).key;
+  assert.deepEqual([s('2026-12-22'), s('2026-12-23'), s('2027-03-23'), s('2027-03-24'), s('')], ['expired', 'soon', 'soon', 'active', 'unknown']);
+});
+test('12-month plan follows intervals and avoids days off', () => {
+  const d = make(), n = id => d.jobs.filter(j => j.machineId === id).length;
+  assert.deepEqual(['S001', 'S002', 'S003', 'S004', 'S005'].map(n), [2, 4, 2, 4, 2]);
+  d.jobs.forEach(j => assert.equal(P.dayOff(j.date, P.stateOf(d.machines.find(m => m.id === j.machineId).region)), '', j.date));
+  assert.ok(d.jobs.every(j => j.date >= '2027-01-01' && j.date <= '2027-12-31'));
+});
+test('topping up changes nothing now and adds the new month later', () => {
+  const d = make(), before = JSON.stringify(d.jobs);
+  P.plan(d, NOW, { keepOpen: true }); assert.equal(JSON.stringify(d.jobs), before);
+  P.plan(d, '2027-08-01', { keepOpen: true });
+  assert.ok(d.jobs.some(j => j.date > '2028-01-01'));
+  assert.ok(JSON.parse(before).every(b => d.jobs.some(j => j.id === b.id && j.date === b.date)));
+});
+test('rebuild keeps finished, overdue and hand-moved jobs', () => {
+  const d = make(), js = d.jobs.filter(j => j.machineId === 'S002');
+  js[0].status = 'done'; js[0].doneOn = js[0].date; js[2].pinned = true; js[2].date = '2027-09-30';
+  d.settings.intervals['WF-M21000'] = 6; const late = js[1];
+  P.plan(d, '2027-06-30');
+  for (const j of [js[0], js[2], late]) assert.ok(d.jobs.includes(j));
+  assert.equal(new Set(d.jobs.map(j => j.id)).size, d.jobs.length);
+});
+test('a machine added at a booked site joins that visit', () => {
+  const d = make(), date = d.jobs.find(j => j.machineId === 'S001').date;
+  d.machines.push({ ...d.machines[0], id: 'S009', serial: 'S009' });
+  P.plan(d, NOW, { keepOpen: true });
+  assert.equal(d.jobs.find(j => j.machineId === 'S009').date, date);
+});
+test('daily limit splits large sites', () => {
+  const d = P.emptyData(); for (let i = 0; i < 20; i++) d.machines.push({ id: 'W' + i, customer: 'Big', region: 'Selangor', ...P.locate('Selangor', 'Dept ' + i), model: 'WF-M5899' });
+  P.plan(d, NOW); const n = {}; d.jobs.forEach(j => { n[j.date] = (n[j.date] || 0) + 1; });
+  assert.ok(Math.max(...Object.values(n)) <= 8); assert.equal(Object.keys(n).length, 6);
+});
+test('workbook is a zip', () => { const b = Buffer.concat(X.workbook([{ name: 'A', cols: [9], rows: [['H'], ['a & b']] }])); assert.equal(b.toString('latin1', 0, 2), 'PK'); });
