@@ -3,7 +3,7 @@
 import { readFileSync as read, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 const seed = 'private/machines.csv';
 const css = read('src/styles.css', 'utf8');
-let html = read('index.html', 'utf8')
+let html = read('index.html', 'utf8').replace(/\?v=\d+"/g, '"')
   .replace('<link rel="stylesheet" href="src/styles.css">', () => `<style>${css}</style>`)
   .replace(/<script src="([^"]+)"><\/script>/g, (_, f) => `<script>${read(f, 'utf8')}</script>`);
 if (existsSync(seed)) html = html.replace('<!--SEED-->', () => `<script>window.PM_SEED = ${JSON.stringify(read(seed, 'utf8')).replace(/</g, '\\u003c')};</script>`);

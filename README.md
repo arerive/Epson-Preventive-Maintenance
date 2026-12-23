@@ -29,6 +29,10 @@ This repository is public. `private/` is git-ignored because it holds customer n
 - A visit completes the nearest planned PM for that asset. If none is due soon, it is kept as an extra visit.
 - "Unable to complete" is saved as a visit, and the planned PM stays open.
 
+## Publishing
+
+GitHub Pages serves this branch. When a file in `src/` changes, raise the `?v=` numbers in `index.html` so browsers load the new version.
+
 ## Files
 
 - `src/core.js`: import, warranty, visit and planning rules
