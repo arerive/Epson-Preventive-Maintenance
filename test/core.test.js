@@ -96,13 +96,31 @@ test('version 1 reports are converted without losing answers', () => {
   assert.equal(b.report, undefined); assert.equal(d.drafts.S002.tasks.scanner, 'done');
 });
 const LOCK = require('../src/lock.js');
-test('the locked database opens only with its password and gives every device the same dates', async () => {
-  const a = make(), text = JSON.stringify(await LOCK.seal(P.shared(a), 'a-long-test-password'));
-  a.machines.forEach(m => assert.ok(!text.includes(m.customer) && !text.includes(m.id)));
-  await assert.rejects(LOCK.open(JSON.parse(text), 'a-long-test-passwore'));
-  const b = P.emptyData(); P.useShared(b, await LOCK.open(JSON.parse(text), ' a-long-test-password '), NOW);
+const copy = x => JSON.parse(JSON.stringify(x));
+async function makeTeam() {
+  const t = LOCK.newTeam(); t.changed = 'a';
+  for (const [id, role, pages] of [['boss', 'admin', []], ['ali', 'tech', ['record']]]) t.users.push(await LOCK.setPassword(t, { id, name: id + '-name', role, pages }, id + '-long-password'));
+  return t;
+}
+test('each user opens the locked database with their own password and gets the same dates', async () => {
+  const a = make(), box = copy(await LOCK.seal(P.shared(a), await makeTeam())), text = JSON.stringify(box);
+  a.machines.forEach(m => assert.ok(!text.includes(m.customer) && !text.includes(m.id))); assert.ok(!text.includes('ali-name'));
+  await assert.rejects(LOCK.open(box, 'ali-long-passwore'));
+  const tech = await LOCK.open(box, ' ali-long-password '); assert.deepEqual([tech.me.pages, tech.team], [['record'], undefined]);
+  assert.equal((await LOCK.open(box, 'boss-long-password')).team.users.length, 2);
+  const b = P.emptyData(); P.useShared(b, tech.content, NOW);
   assert.deepEqual(b.jobs, P.plan({ ...P.emptyData(), machines: a.machines, settings: a.settings }, NOW).jobs);
-  assert.equal(b.machines.length, a.machines.length);
+});
+test('a super admin can add, change and remove users without knowing the other passwords', async () => {
+  const first = copy(await LOCK.seal(P.shared(make()), await makeTeam())), { team, content } = await LOCK.open(first, 'boss-long-password');
+  team.users.push(await LOCK.setPassword(team, { id: 'siti', name: 'Siti', role: 'tech', pages: ['machines'] }, 'siti-long-password'));
+  team.users[1].pages = ['dashboard'];
+  const second = copy(await LOCK.seal(content, team)); assert.deepEqual((await LOCK.open(second, 'ali-long-password')).me.pages, ['dashboard']);
+  assert.equal((await LOCK.owner(team, 'siti-long-password')).id, 'siti'); assert.equal(await LOCK.owner(team, 'nobody-has-this'), undefined);
+  const third = copy(await LOCK.seal(content, { ...team, users: team.users.filter(u => u.id !== 'ali') }));
+  await assert.rejects(LOCK.open(third, 'ali-long-password')); assert.equal((await LOCK.open(third, 'siti-long-password')).me.name, 'Siti');
+  // The old user key does not open the new file either.
+  for (const u of third.users) await assert.rejects(LOCK.dec(team.users[1].key, u.key));
 });
 test('loading the database on a device with visits keeps them', () => {
   const a = make(), d = make(); const j = d.jobs.find(x => x.machineId === 'S002'); rec(d, { jobId: j.id }); d.settings.perDay = 3;
@@ -110,7 +128,7 @@ test('loading the database on a device with visits keeps them', () => {
   assert.equal(JSON.stringify(d.jobs), before); assert.equal(d.settings.perDay, 3);
 });
 test('new and changed records stay on the device until the shared database has them', () => {
-  const copy = x => JSON.parse(JSON.stringify(x)), d = make(), old = copy(P.shared(d));
+  const d = make(), old = copy(P.shared(d));
   assert.equal(P.nextNo({ machines: [{ no: '97' }, { no: '' }] }), '98');
   d.machines.push({ ...d.machines[0], id: 'NEW1', serial: 'NEW1', no: P.nextNo(d) }); d.pending.NEW1 = 'new';
   d.machines[0].contact = 'Changed | 0120000000'; d.pending[d.machines[0].id] = 'edit';

@@ -56,16 +56,18 @@ const warrantyPill = m => { const w = P.warranty(m, now); return `<span class="p
 let toastT;
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 4000); }
 /* Resolves to the form values, or null when cancelled. */
-function ask(title, body, ok, { danger, check } = {}) {
+function ask(title, body, ok, { danger, check, cancel = 'Cancel' } = {}) {
   const d = $('#dialog');
-  d.innerHTML = `<form method="dialog" novalidate><h2>${e(title)}</h2>${body}<p class="err" role="alert"></p><div class="actions"><button type="button" class="button secondary" data-x>Cancel</button><button class="button${danger ? ' danger' : ''}" value="ok">${e(ok)}</button></div></form>`;
+  d.innerHTML = `<form method="dialog" novalidate><h2>${e(title)}</h2>${body}<p class="err" role="alert"></p><div class="actions"><button type="button" class="button secondary" data-x>${cancel}</button><button class="button${danger ? ' danger' : ''}" value="ok">${e(ok)}</button></div></form>`;
   d.showModal();
   return new Promise(res => {
     let result = null;
     d.querySelector('[data-x]').onclick = () => d.close();
-    d.querySelector('form').onsubmit = ev => {
-      const v = Object.fromEntries(new FormData(ev.target)); const bad = check && check(v);
-      if (bad) { ev.preventDefault(); d.querySelector('.err').textContent = bad; } else result = v;
+    d.querySelector('form').onsubmit = async ev => {
+      ev.preventDefault();
+      const v = Object.fromEntries(new FormData(ev.target)), b = d.querySelector('[value=ok]'); b.disabled = true;
+      const bad = check && await check(v); b.disabled = false;
+      if (bad) d.querySelector('.err').textContent = bad; else { result = v; d.close(); }
     };
     d.onclose = () => res(result);
   });
@@ -82,8 +84,9 @@ const back = (href, text) => `<a href="${href}">${e(text)}</a>`;
 // ---------- Locked database on GitHub ----------
 const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/yamaharazef-hub/arifpm/upload/arena/141919c7-arifpm/data';   // branch that GitHub Pages serves
 const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
-let box = window.PM_BOX || null, unlocked = false, fetching, password = '', master;   // password and master (the opened database) stay in memory only
-if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); } catch { /* no copy yet */ }
+let box = window.PM_BOX || null, unlocked = false, fetching;
+let master, me, team;   // the opened database, the signed-in user and (super admin only) all users with their keys. In memory only.
+if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); if (box.format !== window.LOCK.FORMAT) box = null; } catch { /* no copy yet */ }
 async function fetchBox() {
   if (!/^http/.test(location.protocol)) return;
   try {
@@ -95,7 +98,7 @@ const savedDay = iso => { const d = new Date(iso); return P.fmtDate(`${d.getFull
 const showBox = '<label class="show"><input type="checkbox" data-in="show"> Show password</label>';
 /* Shown every time the page opens. Nothing else is drawn until the password opens the database. */
 function gate() {
-  hero('Preventive maintenance', 'Enter the database password to continue.');
+  hero('Preventive maintenance', 'Enter your password to continue.');
   return `<form id="unlock" class="card unlock"><h2>Open the database</h2>
     <div class="field"><label for="f_pw">Password</label><input id="f_pw" name="pw" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" autofocus></div>${showBox}
     <p class="err" role="alert" id="pwerr"></p><div class="actions"><button class="button">Open</button></div></form>`;
@@ -108,19 +111,69 @@ async function unlock(f) {
   await fetching;
   if (!box) await (fetching = fetchBox());
   if (!box) return err('The database could not be reached. Check your internet connection and try again.');
-  let content; try { content = await window.LOCK.open(box, f.pw.value); } catch { return err('That password is not correct.'); }
+  const tryOpen = () => window.LOCK.open(box, f.pw.value).catch(() => null), was = box.saved; let db = await tryOpen();
+  if (!db) { await (fetching = fetchBox()); if (box.saved !== was) db = await tryOpen(); }   // the page may have been open since before an update
+  if (!db) return err('That password is not correct.');
+  const content = db.content;
   if (!data.machines.length || box.saved > (data.dbSaved || '')) {
     P.useShared(data, content, now); data.dbSaved = box.saved; save(); toast(`${plural(content.machines.length, 'asset')} loaded from the database`);
   } else { P.checkPending(data, content); save(); }
-  password = f.pw.value.trim(); master = content;
+  ({ me, team } = db); master = content; if (team) await loadTeam();
   unlocked = true; render(); $('#title').focus({ preventScroll: true });
 }
 async function lockFile(f) {
-  const pw = f.newpw.value.trim(), b = f.querySelector('button');
-  $('#lockerr').textContent = pw.length < 12 ? 'Use at least 12 characters. The locked file is public, so a short password can be guessed.' : ''; if (pw.length < 12) return f.newpw.focus();
-  b.disabled = true; const sealed = await window.LOCK.seal(P.shared(data), pw); b.disabled = false;
+  const b = f.querySelector('button'); b.disabled = true;
+  const sealed = await window.LOCK.seal(P.shared(data), team); b.disabled = false;
   download('database.json', [JSON.stringify(sealed, null, 1) + '\n'], 'application/json'); toast('Locked file downloaded. Now upload it to GitHub');
 }
+
+// ---------- Users and page access ----------
+const PAGES = { dashboard: 'Dashboard', record: 'Record visit', machines: 'Machines', settings: 'Settings' };
+const isAdmin = () => !!team, can = p => isAdmin() || me.pages.includes(p), adminOnly = html => isAdmin() ? html : '';
+/* User changes that are not on GitHub yet are kept on this device, locked with the admin key. */
+const TEAM_KEY = 'arifpm-team', teamPending = () => team.changed !== master.team.changed;
+async function loadTeam() {
+  let d; try { d = await window.LOCK.dec(team.adminKey, JSON.parse(localStorage.getItem(TEAM_KEY))); } catch { return; }
+  if (d.changed === master.team.changed) return;
+  if (d.seen.includes(master.team.changed)) team = d; else toast('User changes on this device were replaced by newer ones from GitHub');
+}
+async function saveTeam(users) {
+  team = { ...team, users, seen: [...(team.seen || []), team.changed], changed: new Date().toISOString() };
+  try { localStorage.setItem(TEAM_KEY, JSON.stringify(await window.LOCK.enc(team.adminKey, team))); } catch { /* the notice at the top already says saving is blocked */ }
+}
+/* Takes away links to pages this user cannot open. */
+function limitLinks() {
+  if (!can('machines')) document.querySelectorAll('[data-act=excel]').forEach(x => x.remove());   // the export holds every machine
+  document.querySelectorAll('#view a[href^="#/"], #sub a[href^="#/"]').forEach(a => { if (can(tabOf(page(a.getAttribute('href'))))) return; if (a.matches('.button, .small')) a.remove(); else a.removeAttribute('href'); });
+}
+function usersCard() {
+  return `<section class="card" id="users"><div class="card-head"><h2>Users and page access</h2><button class="button" data-act="addUser">Add user</button></div>
+    <p class="muted">Each user has their own password. It decides which pages they can open.</p>${teamPending() ? '<p class="after"><span class="pill warn">Not on GitHub yet</span> <span class="small muted">These changes start working after you save to GitHub below.</span></p>' : ''}
+    ${team.users.map(u => `<div class="record"><span><strong>${e(u.name)}${u.id === me.id ? ' (you)' : ''}</strong><small>${u.role === 'admin' ? 'Super admin · All pages' : `Technician · ${Object.keys(PAGES).filter(p => u.pages.includes(p)).map(p => PAGES[p]).join(', ')}`}</small></span><span class="actions"><button class="button secondary" data-act="editUser" data-k="${e(u.id)}" aria-label="Edit ${e(u.name)}">Edit</button>${u.id === me.id ? '' : `<button class="button danger" data-act="dropUser" data-k="${e(u.id)}" aria-label="Remove ${e(u.name)}">Remove</button>`}</span></div>`).join('')}</section>`;
+}
+async function userDialog(id) {
+  const old = team.users.find(u => u.id === id), u = old || { name: '', role: 'tech', pages: ['dashboard', 'record', 'machines'] }, self = old && id === me.id;
+  const v = await ask(old ? `Edit ${u.name}` : 'Add user', `<div class="fields">${field('Name *', 'name', u.name, 'autocomplete="off"')}
+    <div class="field"><label for="f_role">Access</label><select id="f_role" name="role"${self ? ' disabled' : ''}>${options([['tech', 'Technician'], ['admin', 'Super admin']], u.role)}</select>${self ? '<div class="help">You cannot change your own access.</div>' : ''}</div>
+    <fieldset class="full" id="pagebox"${u.role === 'admin' ? ' hidden' : ''}><legend>Pages this technician can open</legend>${Object.entries(PAGES).map(([k, l]) => `<label class="show"><input type="checkbox" name="p_${k}"${u.pages.includes(k) ? ' checked' : ''}> ${l}${k === 'settings' ? ' (backup and printed forms only)' : k === 'machines' ? ' (view only)' : ''}</label>`).join('')}</fieldset>
+    <div class="field full"><label for="f_newpw">${old ? 'New password' : 'Password *'}</label><div class="withbtn"><input id="f_newpw" name="newpw" value="${old ? '' : window.LOCK.newPassword()}" autocomplete="off" autocapitalize="off" spellcheck="false"${old ? ' placeholder="Leave empty to keep the current one"' : ''}><button type="button" class="button secondary" data-act="newPw">Create password</button></div><div class="help">At least 12 characters. A created password is the safest choice, because the locked file is public.</div></div></div>`, old ? 'Save user' : 'Add user', {
+    check: async x => {
+      const pw = x.newpw.trim(), role = x.role || u.role;
+      if (!x.name.trim()) return 'Enter a name.';
+      if (team.users.some(y => y.id !== id && y.name.toLowerCase() === x.name.trim().toLowerCase())) return 'Another user already has this name.';
+      if (role === 'tech' && !Object.keys(PAGES).some(p => x['p_' + p])) return 'Choose at least one page.';
+      if ((!old || pw) && pw.length < 12) return 'Use at least 12 characters for the password.';
+      if (pw) { const o = await window.LOCK.owner(team, pw); if (o && o.id !== id) return 'Another user already has this password. Create a different one.'; }
+      return '';
+    } });
+  if (!v) return;
+  const pw = v.newpw.trim(), role = v.role || u.role, out = { ...u, id: id || crypto.randomUUID().slice(0, 8), name: v.name.trim(), role, pages: role === 'admin' ? [] : Object.keys(PAGES).filter(p => v['p_' + p]) };
+  if (pw) await window.LOCK.setPassword(team, out, pw);
+  await saveTeam(old ? team.users.map(x => x.id === id ? out : x) : [...team.users, out]); render();
+  if (!pw) return toast('User saved');
+  await ask(`Password for ${out.name}`, `<p>Write it down or copy it now. It is not shown again.</p><p class="pw" id="pwshow">${e(pw)}</p><p class="muted">It starts working after you save to GitHub.${old ? ' Until then the old password still works.' : ''}</p>`, 'Copy and close', { cancel: 'Close', check: async () => { try { await navigator.clipboard.writeText(pw); toast('Password copied'); return ''; } catch { getSelection().selectAllChildren($('#pwshow')); return 'Copying is blocked here. The password is selected, so copy it by hand, then choose Close.'; } } });
+}
+
 // ---------- Dashboard (home page) ----------
 const recordRow = (href, title, sub, pill) => `<a class="record" href="${e(href)}"><span><strong>${title}</strong><small>${sub}</small></span>${pill}</a>`;
 function dashboard() {
@@ -128,7 +181,7 @@ function dashboard() {
   const inYear = data.jobs.filter(j => !j.extra && j.status !== 'skipped' && +j.date.slice(0, 4) === y && mach(j.machineId)), done = inYear.filter(P.isDone).length, pct = inYear.length ? Math.round(done / inYear.length * 100) : 0;
   const byModel = Object.entries(all.reduce((a, m) => (a[m.model] = (a[m.model] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]), most = byModel[0] ? byModel[0][1] : 1;
   const war = [['active', 'Active'], ['soon', 'Ending in 90 days'], ['expired', 'Expired'], ['unknown', 'No date']].map(([k, l]) => [k, l, all.filter(m => P.warranty(m, now).key === k).length]).filter(x => x[2]);
-  hero('Dashboard', P.fmtDay(now));
+  hero('Dashboard', `${P.fmtDay(now)} · Signed in as ${e(me.name)}`);
   return `<div class="bar"><div><strong>${plural(all.length, 'asset')} loaded</strong><small>Visits are stored in this browser.</small></div><div class="bar-actions"><button class="button secondary" data-act="excel">Export to Excel</button><a class="button" href="#/record">Record visit</a></div></div>
   <section class="card progress"><div class="card-head"><h2>PM completed in ${y}</h2><span class="help">${pct}% of the year plan</span></div><b>${done}<em> / ${inYear.length}</em></b><div class="track" aria-hidden="true"><i style="width:${pct}%"></i></div></section>
   <div class="halves"><section class="card"><div class="card-head"><h2>Machines by model</h2><a class="small" href="#/machines/all">All machines</a></div><dl class="bars">${byModel.map(([m, n]) => `<div><dt>${e(m)}</dt><dd><i style="width:${(n / most * 100).toFixed(1)}%"></i></dd><dd>${n}</dd></div>`).join('')}</dl></section>
@@ -148,7 +201,7 @@ function record(arg) {
   formJob = j && j.status !== 'skipped' ? j.id : '';
   const r = { ...blank(), ...(edit ? { ...j.report, doneOn: j.doneOn } : m && data.drafts[m.id]) };
   hero('Preventive maintenance', 'Record a service visit against an asset in the Epson equipment database.');
-  return `<div class="bar"><div><strong>${n ? `${plural(n, 'asset')} loaded` : 'Connect the asset database'}</strong><small>${n ? 'Stored in this browser. Nothing is uploaded.' : 'Choose Database Epson.xlsx. It is read in this browser and is not uploaded.'}</small></div><div class="bar-actions"><button class="button secondary" data-act="import">Choose workbook</button><button class="button secondary" data-act="excel"${n ? '' : ' disabled'}>Export to Excel</button></div></div>
+  return `<div class="bar"><div><strong>${n ? `${plural(n, 'asset')} loaded` : 'Connect the asset database'}</strong><small>${n ? 'Stored in this browser. Nothing is uploaded.' : 'Choose Database Epson.xlsx. It is read in this browser and is not uploaded.'}</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}<button class="button secondary" data-act="excel"${n ? '' : ' disabled'}>Export to Excel</button></div></div>
   <form id="pm" class="grid" novalidate><section class="card">
     <h2 class="section-title"><span class="step">01</span> Asset &amp; visit</h2>
     <div class="fields">
@@ -276,7 +329,7 @@ function machines(arg) {
   if (TESTS[arg]) wf = arg;
   const n = pool('all').length;
   hero('Machines', 'Warranty, contacts and PM dates for every asset.');
-  return `<div class="bar"><div><strong>${plural(n, 'asset')} loaded</strong><small>Stored in this browser. Nothing is uploaded.</small></div><div class="bar-actions"><button class="button secondary" data-act="addMachine">Add new record</button><button class="button secondary" data-act="excel">Export to Excel</button></div></div>
+  return `<div class="bar"><div><strong>${plural(n, 'asset')} loaded</strong><small>Stored in this browser. Nothing is uploaded.</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="addMachine">Add new record</button>')}<button class="button secondary" data-act="excel">Export to Excel</button></div></div>
   <section class="card"><div class="field"><label for="q">Find asset by customer, location, model or serial number</label><input id="q" type="search" value="${e(q)}" data-in="q"></div>
   <div class="chips">${Object.keys(TESTS).map(k => { const c = pool(k).length; return c || k === 'all' || k === wf ? `<button data-act="wf" data-k="${k}" aria-pressed="${wf === k}">${TESTS[k][0]} (${c})</button>` : ''; }).join('')}</div>
   <div id="mlist">${machineTable()}</div></section>`;
@@ -293,7 +346,7 @@ function machineView(id) {
   const read = done.filter(j => j.report.pages); let avg = ''; if (read.length > 1) { const a = read[0], b = read.at(-1), d = P.daysBetween(a.doneOn, b.doneOn); if (d > 0) avg = num(Math.round((b.report.pages - a.report.pages) / d * 30.4)); }
   const miss = P.missingInfo(m), info = P.modelInfo(m.model);
   hero(`${m.customer}, ${m.location}`, `${back('#/machines', 'Machines')} · ${e(m.model)} · ${e(m.serial)}`);
-  return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details complete'}</strong><small>PM every ${plural(P.intervalOf(m, data.settings), 'month')}</small></div><div class="bar-actions">${m.retired ? `<button class="button secondary" data-act="unretire" data-k="${id}">Return to schedule</button>` : `<a class="button" href="#/record/${id}">Record visit</a>`}<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}</div></div>
+  return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details complete'}</strong><small>PM every ${plural(P.intervalOf(m, data.settings), 'month')}</small></div><div class="bar-actions">${m.retired ? adminOnly(`<button class="button secondary" data-act="unretire" data-k="${id}">Return to schedule</button>`) : `<a class="button" href="#/record/${id}">Record visit</a>`}${adminOnly(`<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}`)}</div></div>
   <section class="card"><h2 class="section-title">Asset details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Contact', e(m.contact)], ['Warranty start', P.fmtDate(m.start)], ['Warranty expiry', `${P.fmtDate(m.expiry) || 'No date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty page limit', num(m.pageLimit)], read.length && ['Last page counter', num(read.at(-1).report.pages)], avg && ['Average pages a month', avg], info.box && ['Maintenance box code', info.box], info.rollers && ['Paper feed roller codes', info.rollers, true]], 'three')}</section>
   <section class="card"><h2 class="section-title">PM dates</h2>${js.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Planned</th><th>Status</th><th>Completed</th><th>Page counter</th><th>Technician</th></tr></thead><tbody>${js.map(j => { const d = j.status === 'done', l = e(encodeURIComponent(j.id)); return `<tr><td><a href="${j.status === 'open' ? e(visitLink({ key: j.date + '|' + P.siteKey(m) })) : '#/job/' + l}">${P.fmtDay(j.date)}</a></td><td>${jobPill(j)}</td><td${d ? ' data-l="Completed"' : ''}>${d ? P.fmtDate(j.doneOn) : ''}</td><td${d ? ' data-l="Page counter"' : ''}>${d ? num(j.report.pages) || 'Not recorded' : ''}</td><td>${d ? e(j.report.tech) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No PM dates.</div>'}</section>`;
 }
@@ -329,18 +382,21 @@ function databaseCard() {
   return `<section class="card" id="db"><div class="card-head"><h2>Database</h2><span class="help">${box ? `Last saved to GitHub ${savedDay(box.saved)}` : ''}</span></div>
     <div class="addrow"><p class="muted">${plural(n, 'record')}. Add a printer one at a time here.</p><button class="button" data-act="addMachine">Add new record</button></div>
     ${ids.length ? `<h3 class="after">Not on GitHub yet (${ids.length})</h3>${list.map(id => { const m = mach(id), isNew = data.pending[id] === 'new'; return `<div class="record"><span><strong><a href="#/machine/${e(id)}">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</a></strong><small>${isNew ? 'New record' : 'Changed'}${m.no ? `, No. ${e(m.no)}` : ''}${m.location ? ` · ${e(m.location)}` : ''}</small></span>${isNew ? `<button class="button danger" data-act="dropNew" data-k="${e(id)}" aria-label="Delete ${e(m.customer)}, ${e(m.serial)}">Delete</button>` : ''}</div>`; }).join('')}${ids.length > 10 ? `<p class="help after">And ${ids.length - 10} more.</p>` : ''}` : ''}
-    ${window.LOCK.ready() ? `<form id="lock" class="publish"><h3>Save to GitHub</h3><p class="muted">${ids.length ? 'These records are only on this device. Save them to GitHub so every device gets them.' : 'Everything on this device is already on GitHub. Do this again after you add or change records.'} Saved visits are not included.</p>
-    <div class="field"><label for="f_newpw">Database password</label><input id="f_newpw" name="newpw" type="password" value="${e(password)}" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="help">Already filled in. Type a new one only if you want to change it for everyone.</div></div>${showBox}<p class="err" role="alert" id="lockerr"></p>
-    <div class="actions"><button class="button${ids.length ? '' : ' secondary'}">1. Download locked file</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub</a></div><p class="help after">On GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again to check that the list above is clear.</p></form>` : ''}</section>`;
+  </section>`;
+}
+function publishCard() {
+  const n = Object.keys(data.pending).filter(mach).length, users = teamPending(), any = n || users;
+  return `<form id="lock" class="card"><div class="card-head"><h2>Save to GitHub</h2>${any ? '<span class="pill warn">Changes waiting</span>' : '<span class="pill ok">Up to date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'record'), users && 'user changes'].filter(Boolean).join(' and ')} on this device only. Save to GitHub so every device gets them.` : 'Do this after you add or change records or users.'} Saved visits are not included.</p>
+    <div class="actions after"><button class="button${any ? '' : ' secondary'}">1. Download locked file</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub</a></div><p class="help after">On GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again to check that it says Up to date.</p></form>`;
 }
 function settings() {
   const s = data.settings, count = f => data.machines.filter(m => !m.retired && f(m)).length;
   const ms = [...new Set(data.machines.map(m => m.model))].sort(), months = P.MONTHS.slice(0, 6).map((m, i) => [i, `${m} and ${P.MONTHS[i + 6]}`]);
-  hero('Settings', 'Database records, PM intervals, forms and backups.');
-  return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button><button class="button secondary" data-act="import">Choose workbook</button></div></div>
-  ${databaseCard()}
+  hero('Settings', `Signed in as ${e(me.name)}`);
+  return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}</div></div>
+  ${isAdmin() ? usersCard() + databaseCard() + publishCard() : ''}
   <section class="card"><h2 class="section-title">Printed forms</h2><form id="co"><div class="fields">${field('Company name', 'company', s.company)}${field('Technicians', 'technicians', s.technicians.join(', '), '', 'Separate names with commas.')}</div><div class="actions after"><button class="button">Save</button></div></form></section>
-  ${data.machines.length ? `<form id="plan" class="card"><div class="card-head"><h2>PM plan</h2><span class="help">Finished, overdue and hand-moved visits stay as they are.</span></div>
+  ${isAdmin() && data.machines.length ? `<form id="plan" class="card"><div class="card-head"><h2>PM plan</h2><span class="help">Finished, overdue and hand-moved visits stay as they are.</span></div>
   <div class="scroll"><table class="cards"><thead><tr><th>Model</th><th>Machines</th><th>PM interval</th><th>Maintenance box code</th></tr></thead><tbody>${ms.map(m => `<tr><td><b>${e(m)}</b></td><td data-l="Machines">${count(x => x.model === m)}</td><td><select name="i_${e(m)}" aria-label="PM interval for ${e(m)}">${options([1, 2, 3, 4, 6, 12].map(n => [n, `Every ${plural(n, 'month')}`]), s.intervals[m] || P.modelInfo(m).interval)}</select></td><td data-l="Maintenance box">${e(P.modelInfo(m).box)}</td></tr>`).join('')}</tbody></table></div>
   <p class="help after">Six-month machines are visited in the two months below. Three-month machines in the same area are also visited in between.</p><br>
   <div class="scroll"><table class="cards"><thead><tr><th>Area</th><th>Machines</th><th>Months</th></tr></thead><tbody>${areaNames().map(a => `<tr><td><b>${e(a)}</b></td><td data-l="Machines">${count(x => x.area === a)}</td><td><select name="a_${e(a)}" aria-label="Months for ${e(a)}">${options(months, s.areaMonth[a])}</select></td></tr>`).join('')}</tbody></table></div>
@@ -424,16 +480,23 @@ const act = {
     if (!await ask('Delete this new record?', `<p>${e(m.customer)}, ${e(m.model)}, ${e(m.serial)}. Its planned PM dates are deleted too.</p>`, 'Delete record', { danger: true })) return;
     data.machines = data.machines.filter(x => x.id !== k); data.jobs = data.jobs.filter(j => j.machineId !== k); delete data.pending[k]; delete data.drafts[k]; save(); render(); toast('Record deleted');
   },
+  addUser() { userDialog(); }, editUser(k) { userDialog(k); }, newPw() { const f = $('#f_newpw'); f.value = window.LOCK.newPassword(); f.select(); },
+  async dropUser(k) {
+    const u = team.users.find(x => x.id === k);
+    if (!await ask(`Remove ${u.name}?`, '<p>After you save to GitHub, this password no longer opens the site. Machines and visits already on their device stay in that browser.</p>', 'Remove user', { danger: true })) return;
+    await saveTeam(team.users.filter(x => x.id !== k)); render(); toast('User removed');
+  },
   addMachine() { machineDialog(); }, editMachine(k) { machineDialog(mach(k)); },
   async retire(k) { if (!await ask('Remove from schedule?', '<p>Future PM dates are deleted. Past reports are kept, and you can return the machine later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; touch(k); data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed from schedule'); },
   unretire(k) { mach(k).retired = false; touch(k); P.plan(data, now, { keepOpen: true }); save(); render(); toast('Returned to schedule'); },
 };
+const ADMIN_ACTS = ['import', 'addMachine', 'editMachine', 'retire', 'unretire', 'dropNew', 'addUser', 'editUser', 'dropUser', 'newPw'];
 // Embedded file viewers resolve "#/..." against the parent page and go blank, so set the hash directly.
 document.addEventListener('click', ev => {
   const a = ev.target.closest('a[href^="#/"]');
   if (a && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) { ev.preventDefault(); location.hash = a.getAttribute('href'); }
 });
-document.addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b) { ev.preventDefault(); act[b.dataset.act](b.dataset.k); } });
+document.addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b && (isAdmin() || !ADMIN_ACTS.includes(b.dataset.act)) && (b.dataset.act !== 'excel' || can('machines'))) { ev.preventDefault(); act[b.dataset.act](b.dataset.k); } });
 document.addEventListener('submit', ev => {
   const f = ev.target; if (f.method === 'dialog') return; ev.preventDefault();
   if (f.id === 'unlock') unlock(f); if (f.id === 'lock') lockFile(f);
@@ -442,25 +505,27 @@ document.addEventListener('submit', ev => {
 });
 document.addEventListener('input', ev => {
   if (ev.target.dataset.in === 'show') ev.target.closest('form').querySelector('.field input').type = ev.target.checked ? 'text' : 'password';
-  if (ev.target.dataset.in === 'q') { q = ev.target.value; $('#mlist').innerHTML = machineTable(); }
+  if (ev.target.dataset.in === 'q') { q = ev.target.value; $('#mlist').innerHTML = machineTable(); limitLinks(); }
   if (ev.target.closest('#pm') && ev.target.id !== 'asset') {
     const c = ev.target.closest('.check'); if (c) { if (ev.target.tagName === 'SELECT') c.querySelector('input').checked = true; c.classList.remove('miss'); }
     draft();
   }
   const info = $('#dinfo'); if (info && ev.target.name === 'date') { const d = ev.target.value, js = data.jobs.filter(j => j.date === d && j.status === 'open'); info.textContent = d ? `${P.fmtDay(d)}${P.dayOff(d, '', data.settings.daysOff) ? ' is ' + P.dayOff(d, '', data.settings.daysOff) : ''}. ${js.length ? plural(js.length, 'machine') + ' already planned that day.' : 'Nothing else planned.'}` : ''; }
 });
-document.addEventListener('change', ev => { if (ev.target.id === 'asset') pickAsset(ev.target.value); });
+document.addEventListener('change', ev => { if (ev.target.name === 'role') $('#pagebox').hidden = ev.target.value === 'admin'; if (ev.target.id === 'asset') pickAsset(ev.target.value); });
 
 // ---------- Router ----------
 const go = h => { if (location.hash === h) render(); else location.hash = h; };
 const routes = { dashboard, record, visit, job: jobView, machines, machine: machineView, settings };
 const TAB = { visit: 'machines', job: 'record', machine: 'machines' };
+const tabOf = r => TAB[r] || (routes[r] ? r : 'dashboard');
 function render() {
   document.body.classList.toggle('locked', !unlocked);
   if (!unlocked) { $('#view').innerHTML = gate(); return; }
   const [, r = 'dashboard', arg] = location.hash.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
-  const name = routes[r] ? r : 'dashboard';
-  $('#view').innerHTML = routes[name](arg);
+  const name = routes[r] && can(tabOf(r)) ? r : Object.keys(PAGES).find(can);
+  $('#view').innerHTML = routes[name](arg); limitLinks();
+  document.querySelectorAll('nav a').forEach(a => { a.hidden = !can(page(a.getAttribute('href'))); });
   document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === '#/' + (TAB[name] || name) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   document.title = name === 'dashboard' ? 'Epson Preventive Maintenance' : $('#title').textContent + ' - Epson Preventive Maintenance';
   assetWas = $('#asset')?.value || ''; if ($('#pm')) return;
