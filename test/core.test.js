@@ -61,3 +61,12 @@ test('daily limit splits large sites', () => {
   assert.ok(Math.max(...Object.values(n)) <= 8); assert.equal(Object.keys(n).length, 6);
 });
 test('workbook is a zip', () => { const b = Buffer.concat(X.workbook([{ name: 'A', cols: [9], rows: [['H'], ['a & b']] }])); assert.equal(b.toString('latin1', 0, 2), 'PK'); });
+test('reads back its own Excel export format, picking the machine sheet', async () => {
+  const head = ['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial number', 'Warranty start', 'Warranty until', 'Warranty', 'Page limit', 'Contact', 'Phone'];
+  const b = Buffer.concat(X.workbook([{ name: 'Plan', cols: [9], rows: [['Customer', 'Model', 'Serial number'], ['Kedai A', 'L15180', 'S1']] },
+    { name: 'Machines', cols: [9], rows: [head, [1, 'A & B <Co>', 'Selangor', 'Puchong', 'L15180', 'S1', { d: '2025-01-10' }, { d: '2027-01-09' }, 'Active', 3000000, 'Ali / Siti', '0121112222 / 01133334444']] }]));
+  const { machines: [m] } = P.machinesFromSheets(await X.read(b));
+  assert.deepEqual([m.customer, m.start, m.expiry, m.pageLimit], ['A & B <Co>', '2025-01-10', '2027-01-09', 3e6]);
+  assert.deepEqual(P.parseContacts(m.contact).map(c => c.phone), ['0121112222', '01133334444']);
+});
+test('old or wrong files give a clear message', async () => { await assert.rejects(X.read(Buffer.from('not a workbook, just some text')), /not an \.xlsx/); });

@@ -180,16 +180,29 @@ function parseContacts(raw) {
   }
   return out;
 }
+/* This app's own Excel export keeps names and numbers in separate columns. */
+function withPhones(names, phones) {
+  if (!phones) return names;
+  const n = names.split(' / '); return phones.split(' / ').map((p, i) => `${n[i] || ''} | ${/^[1-9]\d{7,9}$/.test(p) ? '0' + p : p}`).join(' / ');
+}
 const HEADERS = {
   no: /^no\.?$/i, customer: /end user|customer|company/i, region: /region|state/i, location: /location|dept|department/i, model: /model/i,
-  serial: /serial/i, start: /start/i, expiry: /expir|end date/i, contact: /pic|contact|phone/i,
+  serial: /serial/i, start: /start/i, expiry: /expir|end date|until/i, contact: /pic|contact|phone/i, phone: /phone/i, limit: /page limit/i,
 };
-function machinesFromCSV(text) {
-  const rows = parseCSV(text);
+const machinesFromCSV = text => machinesFromRows(parseCSV(text));
+/* A workbook can have several sheets. Use the one with the most database columns, then the most machines. */
+function machinesFromSheets(sheets) {
+  let best, error;
+  sheets.forEach(rows => { try { const r = machinesFromRows(rows); if (!best || r.columns > best.columns || (r.columns === best.columns && r.machines.length > best.machines.length)) best = r; } catch (x) { error = error || x; } });
+  if (!best) throw error || new Error('This file has no data.');
+  return best;
+}
+function machinesFromRows(rows) {
   const h = rows.findIndex(r => r.some(c => HEADERS.serial.test(c)));
-  if (h < 0) throw new Error('No "Serial Number" column found. Keep the header row from your database when saving as CSV.');
+  if (h < 0) throw new Error('No "Serial Number" column found. Keep the header row from your database.');
   const col = {};
   for (const k in HEADERS) col[k] = rows[h].findIndex(c => HEADERS[k].test(c.replace(/\s+/g, ' ')));
+  if (col.phone === col.contact) col.phone = -1;
   const missing = ['customer', 'model'].filter(k => col[k] < 0);
   if (missing.length) throw new Error('Missing column: ' + missing.map(k => k === 'customer' ? 'End User' : 'Model').join(', '));
   const body = rows.slice(h + 1), at = (r, k) => (col[k] < 0 ? '' : r[col[k]] || '');
@@ -202,9 +215,9 @@ function machinesFromCSV(text) {
     const region = at(r, 'region'), location = at(r, 'location');
     machines.push({ id: serial, no: at(r, 'no'), customer: at(r, 'customer'), region, location, ...locate(region, location),
       model: at(r, 'model').toUpperCase(), serial, start: parseDate(at(r, 'start'), so), expiry: parseDate(at(r, 'expiry'), eo),
-      pageLimit: parsePageLimit(at(r, 'expiry')), contact: at(r, 'contact') });
+      pageLimit: parsePageLimit(at(r, 'expiry')) || +at(r, 'limit') || 0, contact: withPhones(at(r, 'contact'), at(r, 'phone')) });
   });
-  return { machines, skipped };
+  return { machines, skipped, columns: Object.values(col).filter(i => i >= 0).length };
 }
 
 // ---------- Warranty ----------
@@ -313,7 +326,7 @@ function mergeMachines(data, incoming) {
 const emptyData = () => ({ version: 1, machines: [], jobs: [], settings: defaultSettings() });
 
 const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, CHECKLIST, CHECK_IDS, AREAS,
-  stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, warranty, missingInfo,
+  stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, machinesFromSheets, warranty, missingInfo,
   defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, emptyData };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PM = api;
 })(typeof window !== 'undefined' ? window : globalThis);

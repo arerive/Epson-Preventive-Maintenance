@@ -47,6 +47,52 @@ function workbook(sheets) {
     ...sheets.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetXML(s)]),
   ]);
 }
-const api = { workbook };
+
+// ---------- Reading ----------
+async function unzip(buf) {
+  const b = new Uint8Array(buf), v = new DataView(b.buffer, b.byteOffset, b.length), td = new TextDecoder(), files = {};
+  if (b.length < 22 || v.getUint32(0, true) !== 0x04034b50) throw new Error('This is not an .xlsx file. In Excel, choose File > Save As > Excel Workbook (.xlsx), then import again.');
+  let e = b.length - 22; while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('This Excel file is damaged. Save it again in Excel, then import.');
+  let p = v.getUint32(e + 16, true);
+  for (let i = v.getUint16(e + 10, true); i > 0; i--) {
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), skip = v.getUint16(p + 30, true) + v.getUint16(p + 32, true), at = v.getUint32(p + 42, true);
+    const start = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), raw = b.subarray(start, start + size);
+    files[td.decode(b.subarray(p + 46, p + 46 + nl)).replace(/^\//, '')] = async () => td.decode(method ? await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer() : raw);
+    p += 46 + nl + skip;
+  }
+  return files;
+}
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const unesc = s => s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (m, k) => k[0] === '#' ? String.fromCodePoint(k[1].toLowerCase() === 'x' ? parseInt(k.slice(2), 16) : +k.slice(1)) : ENT[k] ?? m);
+const texts = x => [...x.replace(/<(?:\w+:)?rPh\b[\s\S]*?<\/(?:\w+:)?rPh>/g, '').matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g)].map(m => unesc(m[1])).join('');
+const attr = (s, k) => (new RegExp(`(?:^|\\s)${k}="([^"]*)"`).exec(s) || [])[1];
+/* Reads every sheet as rows of text. Real Excel dates come back as yyyy-mm-dd. */
+async function read(buf) {
+  const f = await unzip(buf), get = async n => f[n] ? f[n]() : '';
+  const wb = await get('xl/workbook.xml'), st = await get('xl/styles.xml'), shift = /date1904="(1|true)"/.test(wb) ? 1462 : 0;
+  const strings = [...(await get('xl/sharedStrings.xml')).matchAll(/<(?:\w+:)?si>([\s\S]*?)<\/(?:\w+:)?si>/g)].map(m => texts(m[1]));
+  const custom = {}; for (const m of st.matchAll(/<(?:\w+:)?numFmt\s([^>]*)>/g)) custom[attr(m[1], 'numFmtId')] = unesc(attr(m[1], 'formatCode') || '');
+  const isDate = id => (id >= 14 && id <= 17) || id == 22 || /[dy]/i.test((custom[id] || '').replace(/"[^"]*"|\[[^\]]*\]|\\./g, ''));
+  const xfs = (/<(?:\w+:)?cellXfs[^>]*>([\s\S]*?)<\/(?:\w+:)?cellXfs>/.exec(st) || [])[1] || '';
+  const dateStyle = [...xfs.matchAll(/<(?:\w+:)?xf\s([^>]*)>/g)].map(m => isDate(attr(m[1], 'numFmtId')));
+  const names = Object.keys(f).filter(n => /^xl\/worksheets\/[^/]+\.xml$/.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })), out = [];
+  for (const n of names) {
+    const rows = [];
+    for (const r of (await f[n]()).matchAll(/<(?:\w+:)?row\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
+      const row = [];
+      for (const c of (r[1] || '').matchAll(/<(?:\w+:)?c\b((?:[^>\/]|\/(?!>))*)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
+        const ref = /^[A-Z]+/.exec(attr(c[1], 'r') || ''), i = ref ? [...ref[0]].reduce((t, x) => t * 26 + x.charCodeAt(0) - 64, 0) - 1 : row.length;
+        const type = attr(c[1], 't'), val = unesc((/<(?:\w+:)?v[^>]*>([\s\S]*?)<\/(?:\w+:)?v>/.exec(c[2] || '') || [])[1] || '');
+        row[i] = (type === 's' ? strings[+val] || '' : type === 'inlineStr' ? texts(c[2] || '') : type === 'e' ? ''
+          : !type || type === 'n' ? (val && dateStyle[+attr(c[1], 's') || 0] ? new Date(Date.UTC(1899, 11, 30) + (Math.floor(+val) + shift) * 864e5).toISOString().slice(0, 10) : val) : val.slice(0, type === 'd' ? 10 : undefined)).trim();
+      }
+      rows.push(Array.from(row, x => x || ''));
+    }
+    out.push(rows.filter(r => r.some(Boolean)));
+  }
+  return out;
+}
+const api = { workbook, read };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.XLSXWriter = api;
 })(typeof window !== 'undefined' ? window : globalThis);

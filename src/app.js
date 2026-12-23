@@ -106,7 +106,7 @@ function schedule(mKey) {
 }
 const areaNames = () => { const have = new Set(data.machines.map(m => m.area)); return [...P.AREAS.map(a => a.name).filter(a => have.delete(a)), ...have]; };
 function emptyState() {
-  return `<h1>Load your machine list</h1><section class="empty"><p>Save your Excel database as CSV and import it here. Keep the header row: End User, Region, Location, Model, Serial Number, Warranty Start Date, Expired Date, PIC Contact Number.</p><div class="actions"><button class="primary" data-act="import">Import CSV</button><button data-act="restore">Restore a backup</button></div></section>`;
+  return `<h1>Load your machine list</h1><section class="empty"><p>Choose your Excel database file (.xlsx). It needs a header row with End User, Region, Location, Model, Serial Number, Warranty Start Date, Expired Date, PIC Contact Number.</p><div class="actions"><button class="primary" data-act="import">Choose Excel file</button><button data-act="restore">Restore a backup</button></div></section>`;
 }
 
 // ---------- Year plan ----------
@@ -254,7 +254,7 @@ function settings() {
   <label class="f wide">Extra days off<textarea name="daysOff" placeholder="2027-02-05">${e(s.daysOff.join('\n'))}</textarea><span class="hint">One date per line, year-month-day. Weekends and 2027 public holidays are already skipped.</span></label></section>
   <p class="err" role="alert" id="planerr"></p><br><button class="primary">Save and rebuild future dates</button></form>` : ''}
   <section><h2>PM form</h2><form id="co" class="grid">${field('Company name on printed forms', 'company', s.company)}${field('Technicians', 'technicians', s.technicians.join(', '), '', 'Separate names with commas')}<div class="wide"><button>Save</button></div></form></section>
-  <section><h2>Data</h2><p class="soft">Everything is saved in this browser on this device only. Download a backup often, and use it to move to another computer or phone.</p><br><div class="actions"><button data-act="backup">Download backup</button><button data-act="restore">Restore a backup</button><button data-act="import">Import machines from CSV</button></div></section>`;
+  <section><h2>Data</h2><p class="soft">Everything is saved in this browser on this device only. Download a backup often, and use it to move to another computer or phone.</p><br><div class="actions"><button data-act="backup">Download backup</button><button data-act="restore">Restore a backup</button><button data-act="import">Import machines from Excel</button></div></section>`;
 }
 async function savePlan(f) {
   const v = Object.fromEntries(new FormData(f)), s = data.settings, days = v.daysOff.split(/[\s,]+/).filter(Boolean), bad = days.find(d => !/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d)) || new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) !== d);
@@ -265,7 +265,7 @@ async function savePlan(f) {
   Object.assign(s, { intervals, areaMonth, daysOff: days, perDay: Math.floor(+v.perDay), visitsPerDay: Math.floor(+v.visitsPerDay) });
   P.plan(data, now); save(); render(); toast('Future dates rebuilt');
 }
-function pickFile(accept, cb) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = async () => { if (i.files[0]) cb(await i.files[0].text()); }; i.click(); }
+function pickFile(accept, cb) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = async () => { if (i.files[0]) cb(i.files[0]); }; i.click(); }
 
 // ---------- Excel ----------
 function excelSheets() {
@@ -298,14 +298,14 @@ function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skippe
 const act = {
   excel() { download(`PM schedule ${now}.xlsx`, window.XLSXWriter.workbook(excelSheets()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('Excel file downloaded'); },
   backup() { download(`ArifPM backup ${now}.json`, [JSON.stringify(data)], 'application/json'); toast('Backup downloaded'); },
-  restore() { pickFile('.json,application/json', async t => {
-    let d; try { d = JSON.parse(t); } catch { /* handled below */ }
+  restore() { pickFile('.json,application/json', async file => {
+    let d; try { d = JSON.parse(await file.text()); } catch { /* handled below */ }
     if (!d || !Array.isArray(d.machines) || !Array.isArray(d.jobs) || !d.settings) return toast('This is not an Arif PM backup file');
     if (data.machines.length && !await ask('Replace everything with this backup?', `<p>The backup has ${plural(d.machines.length, 'machine')} and ${plural(d.jobs.filter(j => j.status === 'done').length, 'completed PM')}. What is on this device now will be replaced.</p>`, 'Replace data', { danger: true })) return;
     data = { ...d, settings: { ...P.defaultSettings(), ...d.settings } }; if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Backup restored');
   }); },
-  import() { pickFile('.csv,text/csv', async t => {
-    let res; try { res = P.machinesFromCSV(t); } catch (x) { return ask('Could not import', `<p>${e(x.message)}</p>`, 'Close'); }
+  import() { pickFile('.xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel', async file => {
+    let res; try { res = /\.csv$/i.test(file.name) ? P.machinesFromCSV(await file.text()) : P.machinesFromSheets(await window.XLSXWriter.read(await file.arrayBuffer())); } catch (x) { return ask('Could not import', `<p>${e(x.message)}</p>`, 'Close'); }
     const fresh = res.machines.filter(m => !mach(m.id)).length, x = res.machines.find(m => m.expiry);
     if (!await ask('Import machines?', `<p>${plural(fresh, 'new machine')} and ${plural(res.machines.length - fresh, 'machine')} to update. PM history stays.</p>${x ? `<br><p>Date check: warranty for ${e(x.customer)} ends ${P.fmtDate(x.expiry)}.</p>` : ''}${res.skipped.length ? `<br><p class="err">Not imported: ${res.skipped.slice(0, 8).map(s => `row ${s.row} (${s.why})`).join(', ')}${res.skipped.length > 8 ? ` and ${res.skipped.length - 8} more` : ''}</p>` : ''}`, 'Import')) return;
     P.mergeMachines(data, res.machines); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Machines imported');

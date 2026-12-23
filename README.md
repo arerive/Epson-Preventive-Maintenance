@@ -4,12 +4,9 @@ Preventive maintenance planner for Epson office printers. It reads the machine d
 
 ## Use it
 
-Open `private/ArifPM.html` in Chrome or Edge. To make that file:
+Open https://yamaharazef-hub.github.io/arifpm/ and choose the Excel database (.xlsx or .csv). It needs a header row: No, End User, Region, Location, Model, Serial Number, Warranty Start Date, Expired Date, PIC Contact Number. The file is read inside the browser and is not uploaded.
 
-1. Save the Excel database as CSV at `private/machines.csv`. Keep the header row: No, End User, Region, Location, Model, Serial Number, Warranty Start Date, Expired Date, PIC Contact Number.
-2. Run `node build.mjs`.
-
-You can also open `index.html` and import the CSV from the page.
+For one offline file with the machine list inside, save the database as `private/machines.csv`, run `node build.mjs`, and open `private/ArifPM.html`.
 
 Records are saved in that browser on that device only. Use **Settings > Download backup** often.
 
@@ -28,7 +25,7 @@ This repository is public. `private/` is git-ignored because it holds customer n
 
 - `src/core.js`: import, warranty and planning rules
 - `src/app.js`: screens
-- `src/xlsx.js`: Excel export
+- `src/xlsx.js`: Excel import and export
 - `test/`: run with `node --test`
 
 Fonts: Barlow, SIL Open Font License (`fonts/OFL.txt`).
