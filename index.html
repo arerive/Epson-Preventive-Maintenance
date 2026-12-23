@@ -3,21 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Arif PM</title>
+<title>Epson Preventive Maintenance</title>
 <link rel="stylesheet" href="src/styles.css">
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#/schedule">Arif PM</a>
-  <nav aria-label="Main">
-    <a href="#/schedule">Schedule</a>
-    <a href="#/year">Year plan</a>
-    <a href="#/machines">Machines</a>
-    <a href="#/settings">Settings</a>
-  </nav>
+  <div class="top-row">
+    <div class="brand">Service operations · Epson</div>
+    <nav aria-label="Main">
+      <a href="#/record">Record visit</a>
+      <a href="#/schedule">Schedule</a>
+      <a href="#/year">Year plan</a>
+      <a href="#/machines">Machines</a>
+      <a href="#/settings">Settings</a>
+    </nav>
+  </div>
+  <h1 id="title" tabindex="-1">Preventive maintenance</h1>
+  <p id="sub">Record a service visit against an asset in the Epson equipment database.</p>
 </header>
-<div id="notice" role="alert" hidden></div>
-<main id="view" tabindex="-1"><p>If this message stays, this viewer cannot run the planner. Download the file, then open it in Chrome or Edge.</p></main>
+<main class="wrap">
+  <div id="notice" class="notice" role="alert" hidden></div>
+  <div id="view"><p>If this message stays, this viewer cannot run the planner. Download the file, then open it in Chrome or Edge.</p></div>
+</main>
 <dialog id="dialog"></dialog>
 <div id="toast" role="status"></div>
 <div id="print" aria-hidden="true"></div>

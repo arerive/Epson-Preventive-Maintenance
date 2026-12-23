@@ -1,6 +1,9 @@
-# Arif PM
+# Epson preventive maintenance
 
-Preventive maintenance planner for Epson office printers. It reads the machine database, plans 12 months of visits, and records a PM report for each machine. It runs in a browser, offline, with nothing to install.
+Record service visits for Epson office printers, plan 12 months of preventive maintenance, and export to Excel. It runs in the browser with nothing to install and no server.
+
+- **Record visit**: pick an asset, fill in the 6-task checklist and submit. Saved visits are listed below the form.
+- **Schedule, Year plan, Machines, Settings**: planned dates, warranty, contacts, intervals and backups.
 
 ## Use it
 
@@ -21,11 +24,14 @@ This repository is public. `private/` is git-ignored because it holds customer n
 - Outstation trips stay inside one working week. Weekends and Malaysian public holidays (by state, 2027 loaded) are skipped. Add later years to `MOVING` in `src/core.js`.
 - Finished, overdue and hand-moved visits are never changed by a rebuild.
 
+## Visit rules
+
+- A visit completes the nearest planned PM for that asset. If none is due soon, it is kept as an extra visit.
+- "Unable to complete" is saved as a visit, and the planned PM stays open.
+
 ## Files
 
-- `src/core.js`: import, warranty and planning rules
+- `src/core.js`: import, warranty, visit and planning rules
 - `src/app.js`: screens
 - `src/xlsx.js`: Excel import and export
 - `test/`: run with `node --test`
-
-Fonts: Barlow, SIL Open Font License (`fonts/OFL.txt`).

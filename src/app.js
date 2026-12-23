@@ -6,14 +6,15 @@ const e = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&
 const num = n => n === '' || n == null ? '' : Number(n).toLocaleString('en-MY');
 const plural = (n, w) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
 const now = P.today();
-const RESULT = { ok: 'OK', fixed: 'Fixed', problem: 'Problem', na: 'N/A' };
+/* Page title in the header. */
+function hero(title, sub = '') { $('#title').textContent = title; $('#sub').innerHTML = sub; }
 
 // ---------- Data ----------
 let data, canSave = true;
 function load() {
   let raw = null;
   try { raw = localStorage.getItem(KEY); } catch { canSave = false; }
-  if (raw) { data = JSON.parse(raw); data.settings = { ...P.defaultSettings(), ...data.settings }; }
+  if (raw) { data = P.migrate(JSON.parse(raw)); data.settings = { ...P.defaultSettings(), ...data.settings }; }
   else { data = P.emptyData(); if (window.PM_SEED) P.mergeMachines(data, P.machinesFromCSV(window.PM_SEED).machines); }
   if (data.machines.length) P.plan(data, now, { keepOpen: true });
   save();
@@ -27,10 +28,11 @@ const mach = id => data.machines.find(m => m.id === id);
 const job = id => data.jobs.find(j => j.id === id);
 const jobsOf = id => data.jobs.filter(j => j.machineId === id);
 const isLate = j => j.status === 'open' && j.date < now;
-const lastDone = id => jobsOf(id).filter(j => j.status === 'done').sort((a, b) => b.doneOn.localeCompare(a.doneOn))[0];
+const lastDone = id => jobsOf(id).filter(P.isDone).sort((a, b) => b.doneOn.localeCompare(a.doneOn))[0];
+const lastVisit = id => jobsOf(id).filter(j => j.status === 'done').sort((a, b) => b.doneOn.localeCompare(a.doneOn))[0];
 const nextOpen = id => jobsOf(id).filter(j => j.status === 'open').sort((a, b) => a.date.localeCompare(b.date))[0];
-const started = j => j.report && Object.keys(j.report.checks || {}).length;
-const problems = j => P.CHECK_IDS.filter(c => j.report?.checks?.[c] === 'problem');
+const started = j => data.drafts[j.machineId] && nextOpen(j.machineId) === j;
+const saved = () => data.jobs.filter(j => j.status === 'done' && mach(j.machineId)).sort((a, b) => b.doneOn.localeCompare(a.doneOn) || String(b.savedAt || '').localeCompare(a.savedAt || ''));
 
 /* A visit is every job at one site on one date. */
 function visits(jobs) {
@@ -39,12 +41,12 @@ function visits(jobs) {
   return [...by.values()].sort((a, b) => a.date.localeCompare(b.date) || P.placeOrder(a.site) - P.placeOrder(b.site) || a.customer.localeCompare(b.customer));
 }
 const visitLink = v => '#/visit/' + encodeURIComponent(v.key);
-const doneCount = v => v.jobs.filter(j => j.status === 'done').length;
+const doneCount = v => v.jobs.filter(P.isDone).length;
 function visitPill(v) {
   const d = doneCount(v), open = v.jobs.filter(j => j.status === 'open').length;
-  if (!open) return d ? `<span class="pill done">Done</span>` : '<span class="pill">Skipped</span>';
-  if (v.date < now) return `<span class="pill late">${P.daysBetween(v.date, now)} days late</span>`;
-  return d ? `<span class="pill follow">${d} of ${v.jobs.length} done</span>` : '<span class="pill">Planned</span>';
+  if (!open) return d ? '<span class="pill ok">Done</span>' : v.jobs.some(j => j.status === 'done') ? '<span class="pill warn">Not completed</span>' : '<span class="pill">Skipped</span>';
+  if (v.date < now) return `<span class="pill late">${plural(P.daysBetween(v.date, now), 'day')} late</span>`;
+  return d ? `<span class="pill warn">${d} of ${v.jobs.length} done</span>` : '<span class="pill">Planned</span>';
 }
 const models = ms => Object.entries(ms.reduce((a, m) => (a[m.model] = (a[m.model] || 0) + 1, a), {})).map(([k, n]) => n > 1 ? `${n} × ${k}` : k).join(', ');
 const contacts = ms => { const seen = new Set(); return ms.flatMap(m => P.parseContacts(m.contact)).filter(c => !seen.has(c.phone) && seen.add(c.phone)); };
@@ -56,7 +58,7 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add
 /* Resolves to the form values, or null when cancelled. */
 function ask(title, body, ok, { danger, check } = {}) {
   const d = $('#dialog');
-  d.innerHTML = `<form method="dialog" novalidate><h2>${e(title)}</h2>${body}<p class="err" role="alert"></p><div class="actions"><button type="button" data-x>Cancel</button><button class="${danger ? 'danger' : 'primary'}" value="ok">${e(ok)}</button></div></form>`;
+  d.innerHTML = `<form method="dialog" novalidate><h2>${e(title)}</h2>${body}<p class="err" role="alert"></p><div class="actions"><button type="button" class="button secondary" data-x>Cancel</button><button class="button${danger ? ' danger' : ''}" value="ok">${e(ok)}</button></div></form>`;
   d.showModal();
   return new Promise(res => {
     let result = null;
@@ -73,40 +75,132 @@ function download(name, parts, type) {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 const options = (list, sel) => list.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${e(v)}"${String(v) === String(sel ?? '') ? ' selected' : ''}>${e(l)}</option>`; }).join('');
-const field = (label, name, value, attr = '', hint = '') => `<label class="f">${label}<input name="${name}" value="${e(value)}" ${attr}>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
+const field = (label, name, value, attr = '', hint = '', cls = '') => `<div class="field ${cls}"><label for="f_${name}">${label}</label><input id="f_${name}" name="${name}" value="${e(value)}" ${attr}>${hint ? `<div class="help">${hint}</div>` : ''}</div>`;
+const facts = (list, cls = '') => `<dl class="asset-summary ${cls}">${list.filter(Boolean).map(([k, v, full]) => `<div${full ? ' class="full"' : ''}><dt>${k}</dt><dd>${v || '—'}</dd></div>`).join('')}</dl>`;
+const back = (href, text) => `<a href="${href}">${e(text)}</a>`;
+
+// ---------- Record visit (home page) ----------
+let formJob = '';   // planned PM or saved visit the form was opened for
+let showAll = false;
+const blank = () => ({ tasks: {}, pages: '', minutes: '', result: '', parts: '', notes: '', tech: data.settings.technicians.length === 1 ? data.settings.technicians[0] : '', doneOn: now });
+const RESULT_PILL = { ok: ['ok', 'Completed'], follow: ['warn', 'Follow-up required'], unable: ['warn', 'Unable to complete'] };
+const resultPill = j => `<span class="pill ${RESULT_PILL[j.report.result][0]}">${RESULT_PILL[j.report.result][1]}</span>`;
+function record(arg) {
+  const j = arg && job(arg), m = mach(j ? j.machineId : arg), n = data.machines.filter(x => !x.retired).length, edit = j && j.status === 'done';
+  formJob = j && j.status !== 'skipped' ? j.id : '';
+  const r = { ...blank(), ...(edit ? { ...j.report, doneOn: j.doneOn } : m && data.drafts[m.id]) };
+  hero('Preventive maintenance', 'Record a service visit against an asset in the Epson equipment database.');
+  return `<div class="bar"><div><strong>${n ? `${plural(n, 'asset')} loaded` : 'Connect the asset database'}</strong><small>${n ? 'Stored in this browser. Nothing is uploaded.' : 'Choose Database Epson.xlsx. It is read in this browser and is not uploaded.'}</small></div><div class="bar-actions"><button class="button secondary" data-act="import">Choose workbook</button><button class="button secondary" data-act="excel"${n ? '' : ' disabled'}>Export to Excel</button></div></div>
+  <form id="pm" class="grid" novalidate><section class="card">
+    <h2 class="section-title"><span class="step">01</span> Asset &amp; visit</h2>
+    <div class="fields">
+      <div class="field full"><label for="asset">Find asset by customer, location, model or serial number *</label><select id="asset" name="asset"${n && !edit ? '' : ' disabled'}>${n ? options([['', 'Search and select an asset'], ...data.machines.filter(x => !x.retired || x === m).map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '') : '<option value="">Choose workbook first</option>'}</select><div class="help">Select a matching asset to fill its database details.</div></div>
+      ${field('Maintenance date *', 'doneOn', r.doneOn, `type="date" max="${now}"`)}
+      ${field('Technician *', 'tech', r.tech, 'autocomplete="name" placeholder="Technician name" list="techs"')}
+      ${field('Page counter / meter', 'pages', r.pages, 'type="number" min="0" inputmode="numeric" placeholder="Current reading"')}
+      ${field('Time on site (minutes)', 'minutes', r.minutes, 'type="number" min="0" inputmode="numeric" placeholder="e.g. 45"')}
+    </div><datalist id="techs">${options(data.settings.technicians)}</datalist>
+    <div id="summary">${m ? assetSummary(m) : ''}</div>
+    <h2 class="section-title next"><span class="step">02</span> Maintenance checklist</h2>
+    <div class="checklist">${P.TASKS.map(([k, t]) => `<div class="check" data-k="${k}"><label><input type="checkbox" name="t_${k}"${r.tasks[k] ? ' checked' : ''}><span>${t}</span></label><select name="s_${k}" aria-label="Result: ${t}">${options(Object.entries(P.TASK_RESULT), r.tasks[k] || 'done')}</select></div>`).join('')}</div>
+    <div class="fields after">
+      <div class="field"><label for="f_result">Overall result *</label><select id="f_result" name="result">${options([['', 'Select result'], ...Object.entries(P.RESULTS)], r.result)}</select></div>
+      ${field('Parts / consumables used', 'parts', r.parts, 'placeholder="Part, quantity or none"')}
+      <div class="field full"><label for="f_notes">Findings and follow-up notes</label><textarea id="f_notes" name="notes" placeholder="Record faults found, recommendations or next steps">${e(r.notes)}</textarea></div>
+    </div></section>
+    <aside class="card side"><h2 class="section-title">Visit summary</h2>
+      <div class="stat"><span>Assets loaded</span><b>${n || '—'}</b></div>
+      <div class="stat"><span>Checklist marked</span><b id="marked">${Object.keys(r.tasks).length} / ${P.TASKS.length}</b></div>
+      <div class="stat"><span>Saved visits</span><b>${saved().length}</b></div>
+      <span class="pill ${n ? 'ok' : ''}">${edit ? 'Editing a saved visit' : n ? 'Workbook ready' : 'No workbook selected'}</span>
+      <p class="err" role="alert" id="pmerr" hidden></p>
+      <button class="button"${n ? '' : ' disabled'}>${edit ? 'Save changes' : 'Submit maintenance record'}</button>
+      <div class="note">Records are saved in this browser on this device only. Download a backup in Settings.</div></aside></form>
+  ${savedCard()}`;
+}
+function savedCard() {
+  const js = saved(), list = showAll ? js : js.slice(0, 12);
+  return `<section class="card" id="saved"><div class="card-head"><h2>Saved visits</h2><span class="help">Stored in this browser</span></div>${list.length ? list.map(j => { const m = mach(j.machineId); return `<a class="record" href="#/job/${e(encodeURIComponent(j.id))}"><span><strong>${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</strong><small>${P.fmtDate(j.doneOn)} · ${e(j.report.tech)} · ${P.RESULTS[j.report.result]}</small></span>${resultPill(j)}</a>`; }).join('') : '<div class="empty">No visits saved yet. Select an asset and record the service checklist.</div>'}${js.length > list.length ? `<div class="actions after"><button class="button secondary" data-act="showAll">Show all ${js.length} visits</button></div>` : ''}</section>`;
+}
+function assetSummary(m) {
+  const next = nextOpen(m.id);
+  return facts([['Customer', e(m.customer)], ['Region', e(m.region)], ['Location', e(m.location)], ['Model', e(m.model)], ['Serial number', e(m.serial)], ['Warranty expiry', `${P.fmtDate(m.expiry) || 'No date'} ${warrantyPill(m)}`], ['Contact', e(m.contact)], ['Next planned PM', next ? P.fmtDate(next.date) : 'None']]);
+}
+function readForm(f) {
+  const v = Object.fromEntries(new FormData(f)), tasks = {};
+  P.TASKS.forEach(([k]) => { if (v['t_' + k]) tasks[k] = v['s_' + k]; });
+  return { tasks, pages: v.pages, minutes: v.minutes, result: v.result, parts: v.parts.trim(), notes: v.notes.trim(), tech: v.tech.trim(), doneOn: v.doneOn };
+}
+const hasWork = r => Object.keys(r.tasks).length || r.pages || r.minutes || r.result || r.parts || r.notes;
+const editing = () => formJob && job(formJob)?.status === 'done';
+/* Keep half-filled forms, one per asset, so closing the browser loses nothing. */
+function draft() {
+  const f = $('#pm'); if (!f) return; const r = readForm(f), id = f.asset.value;
+  $('#marked').textContent = `${Object.keys(r.tasks).length} / ${P.TASKS.length}`;
+  if (!id || editing()) return;
+  if (hasWork(r)) data.drafts[id] = r; else delete data.drafts[id];
+  save();
+}
+let assetWas = '';
+function pickAsset(id) {
+  const r = readForm($('#pm'));
+  if (id && data.drafts[id]) { go('#/record/' + id); return; }              // continue that asset's saved draft
+  if (assetWas && data.drafts[assetWas]) delete data.drafts[assetWas];      // same work, corrected asset
+  if (id && hasWork(r)) data.drafts[id] = r;
+  assetWas = id; formJob = ''; save();
+  $('#summary').innerHTML = id ? assetSummary(mach(id)) : '';
+  try { history.replaceState(null, '', '#/record' + (id ? '/' + id : '')); } catch { /* embedded viewer */ }
+}
+function submit(f) {
+  const r = readForm(f), id = f.asset.value || (editing() ? job(formJob).machineId : ''), m = mach(id), miss = r.result === 'unable' ? [] : P.TASKS.map(t => t[0]).filter(k => !r.tasks[k]);
+  const prev = m && jobsOf(id).filter(j => j.status === 'done' && j.id !== formJob && j.report.pages && j.doneOn <= r.doneOn).sort((a, b) => b.doneOn.localeCompare(a.doneOn))[0];
+  const [msg, el] = !m ? ['Select an asset first.', 'asset'] : !r.doneOn || r.doneOn > now ? ['Enter the maintenance date. It cannot be in the future.', 'doneOn'] : !r.tech ? ['Enter the technician name.', 'tech']
+    : r.pages && prev && +r.pages < +prev.report.pages ? [`The page counter was ${num(prev.report.pages)} on ${P.fmtDate(prev.doneOn)}. It cannot be lower now.`, 'pages']
+    : !r.result ? ['Select the overall result.', 'result'] : miss.length ? [`Tick the ${plural(miss.length, 'task')} marked in red. Use N/A if a task does not apply.`, 't_' + miss[0]]
+    : !r.notes && (r.result !== 'ok' || Object.values(r.tasks).includes('issue')) ? ['Describe the issue in Findings and follow-up notes.', 'notes'] : [];
+  f.querySelectorAll('.check').forEach(x => x.classList.toggle('miss', el === 't_' + miss[0] && miss.includes(x.dataset.k)));
+  $('#pmerr').hidden = !msg; $('#pmerr').textContent = msg || '';
+  if (msg) { f.elements[el].focus(); f.elements[el].scrollIntoView({ block: 'center' }); if (matchMedia('(max-width: 760px)').matches) toast(msg); return; }
+  const { doneOn, ...report } = r, wasEdit = editing(), old = wasEdit ? job(formJob).report : {};
+  const j = P.recordVisit(data, { machineId: id, jobId: formJob, doneOn, report: { ...old, ...report }, stamp: Date.now() });
+  j.savedAt = new Date().toISOString();
+  if (!data.settings.technicians.includes(r.tech)) data.settings.technicians.push(r.tech);
+  save(); toast(`Visit saved for ${m.customer}, ${m.model}`);
+  go(wasEdit ? '#/job/' + encodeURIComponent(j.id) : '#/record'); scrollTo(0, 0);
+}
 
 // ---------- Schedule ----------
 let areaFilter = '';
 function visitRow(v) {
   const c = contacts(v.machines);
-  return `<a class="visit" href="${visitLink(v)}"><span><b>${e(v.customer)}</b><span class="soft">${e(v.site)}</span></span><span>${e(models(v.machines))}</span><span class="small">${c.length ? e(c[0].name) + '<br>' + e(c[0].phone) : '<span class="err">No contact number</span>'}</span>${visitPill(v)}</a>`;
+  return `<a class="visit" href="${visitLink(v)}"><span><strong>${e(v.customer)}</strong><span class="muted">${e(v.site)}</span></span><span>${e(models(v.machines))}</span><span class="muted">${c.length ? e(c[0].name) + '<br>' + e(c[0].phone) : '<span class="err">No contact number</span>'}</span>${visitPill(v)}</a>`;
 }
 function dayBlocks(vs) {
   const days = {}; vs.forEach(v => (days[v.date] = days[v.date] || []).push(v));
-  return Object.entries(days).map(([d, list]) => `<div class="day"><div><time datetime="${d}">${P.DAYS[P.dow(d)]} ${P.fmtDate(d).slice(0, -5)}</time><span class="soft small">${[...new Set(list.map(v => v.area))].map(e).join('<br>')}</span></div><div>${list.map(visitRow).join('')}</div></div>`).join('');
+  return Object.entries(days).map(([d, list]) => `<div class="day"><div><time datetime="${d}">${P.DAYS[P.dow(d)]} ${P.fmtDate(d).slice(0, -5)}</time><span class="muted small">${[...new Set(list.map(v => v.area))].map(e).join('<br>')}</span></div><div>${list.map(visitRow).join('')}</div></div>`).join('');
 }
 const firstMonth = () => Math.max(P.monthIdx(data.settings.planStart || now), P.monthIdx(now));
 const yearMonths = y => Array.from({ length: 12 }, (_, i) => y * 12 + i);
 /* Links to the other calendar years that have PM dates. */
-function yearNav(y, link) { const ys = [...new Set(data.jobs.map(j => +j.date.slice(0, 4)))].sort(); return ys.length > 1 ? ys.map(x => `<a class="btn${x === y ? ' primary' : ''}" href="${link(x)}"${x === y ? ' aria-current="true"' : ''}>${x}</a>`).join('') : ''; }
+function yearNav(y, link) { const ys = [...new Set(data.jobs.map(j => +j.date.slice(0, 4)))].sort(); return ys.length > 1 ? ys.map(x => `<a class="button${x === y ? '' : ' secondary'}" href="${link(x)}"${x === y ? ' aria-current="true"' : ''}>${x}</a>`).join('') : ''; }
 function schedule(mKey) {
-  if (!data.machines.length) return emptyState();
+  if (!data.machines.length) return emptyState('PM schedule');
   const sel = /^\d{4}-\d{2}$/.test(mKey) ? P.monthIdx(mKey + '-01') : firstMonth(), months = yearMonths(Math.floor(sel / 12));
   const pick = data.jobs.filter(j => { const m = mach(j.machineId); return m && (!areaFilter || m.area === areaFilter); });
   const late = visits(pick.filter(isLate)), inMonth = pick.filter(j => P.monthIdx(j.date) === sel && !isLate(j)), vs = visits(inMonth);
   const next = visits(pick.filter(j => j.status === 'open' && j.date >= now))[0];
   const year = Math.floor(sel / 12);
-  return `<div class="head"><div><h1>PM schedule</h1><p class="soft">${next ? `Next visit: ${P.fmtDay(next.date)}, ${e(next.customer)}, ${e(next.site)}` : 'No visits planned'}</p></div>
-    <div class="actions">${yearNav(year, y => `#/schedule/${y}-${y === Math.floor(firstMonth() / 12) ? P.monthKey(firstMonth()).slice(5) : '01'}`)}<select aria-label="Area" data-ch="area">${options([['', 'All areas'], ...areaNames()], areaFilter)}</select><button data-act="excel">Export to Excel</button></div></div>
-  <div class="months">${months.map(i => { const js = pick.filter(j => P.monthIdx(j.date) === i), d = js.filter(j => j.status === 'done').length; return `<a href="#/schedule/${P.monthKey(i)}"${i === sel ? ' aria-current="true"' : ''}><b>${P.MONTHS[i % 12]}${i % 12 ? '' : ' ' + year}</b><span>${d ? `${d}/${js.length} done` : plural(js.length, 'machine')}</span><i style="--p:${js.length ? d / js.length * 100 : 0}%"></i></a>`; }).join('')}</div>
-  ${late.length ? `<section><h2 class="err">Overdue: ${plural(late.reduce((t, v) => t + v.jobs.length, 0), 'machine')}</h2>${dayBlocks(late)}</section>` : ''}
-  <section><h2>${P.monthLabel(sel)}: ${plural(vs.length, 'visit')}, ${plural(inMonth.length, 'machine')}</h2>
-  ${P.hasHolidays(year) ? '' : `<p class="soft small">Moving public holidays for ${year} are not loaded. Check the dates, or add days off in Settings.</p>`}
-  ${vs.length ? dayBlocks(vs) : '<p class="soft">No visits this month.</p>'}</section>`;
+  hero('PM schedule', next ? `Next visit: ${P.fmtDay(next.date)}, ${e(next.customer)}, ${e(next.site)}` : 'No visits planned');
+  return `<div class="bar"><div><strong>${P.monthLabel(sel)}: ${plural(vs.length, 'visit')}, ${plural(inMonth.length, 'machine')}</strong><small>${P.hasHolidays(year) ? 'Weekends and public holidays are skipped.' : `Moving public holidays for ${year} are not loaded. Check the dates, or add days off in Settings.`}</small></div>
+    <div class="bar-actions">${yearNav(year, y => `#/schedule/${y}-${y === Math.floor(firstMonth() / 12) ? P.monthKey(firstMonth()).slice(5) : '01'}`)}<select aria-label="Area" data-ch="area">${options([['', 'All areas'], ...areaNames()], areaFilter)}</select><button class="button secondary" data-act="excel">Export to Excel</button></div></div>
+  <div class="months">${months.map(i => { const js = pick.filter(j => P.monthIdx(j.date) === i), d = js.filter(P.isDone).length; return `<a href="#/schedule/${P.monthKey(i)}"${i === sel ? ' aria-current="true"' : ''}><b>${P.MONTHS[i % 12]}</b><span>${d ? `${d} of ${js.length} done` : js.length ? plural(js.length, 'unit') : 'None'}</span></a>`; }).join('')}</div>
+  ${late.length ? `<section class="card"><div class="card-head"><h2>Overdue</h2><span class="pill late">${plural(late.reduce((t, v) => t + v.jobs.length, 0), 'machine')}</span></div>${dayBlocks(late)}</section>` : ''}
+  <section class="card"><div class="card-head"><h2>${P.monthLabel(sel)}</h2></div>${vs.length ? dayBlocks(vs) : `<div class="empty">No ${late.length ? 'other ' : ''}visits this month.</div>`}</section>`;
 }
 const areaNames = () => { const have = new Set(data.machines.map(m => m.area)); return [...P.AREAS.map(a => a.name).filter(a => have.delete(a)), ...have]; };
-function emptyState() {
-  return `<h1>Load your machine list</h1><section class="empty"><p>Choose your Excel database file (.xlsx). It needs a header row with End User, Region, Location, Model, Serial Number, Warranty Start Date, Expired Date, PIC Contact Number.</p><div class="actions"><button class="primary" data-act="import">Choose Excel file</button><button data-act="restore">Restore a backup</button></div></section>`;
+function emptyState(title) {
+  hero(title, 'Connect the asset database to start.');
+  return `<div class="bar"><div><strong>Connect the asset database</strong><small>Choose Database Epson.xlsx. It is read in this browser and is not uploaded.</small></div><div class="bar-actions"><button class="button secondary" data-act="import">Choose workbook</button><button class="button secondary" data-act="restore">Restore a backup</button></div></div><section class="card"><div class="empty">No assets loaded yet.</div></section>`;
 }
 
 // ---------- Year plan ----------
@@ -117,13 +211,14 @@ function yearRows() {
   return [...map.values()].sort((a, b) => a.area.localeCompare(b.area) || P.placeOrder(a.site) - P.placeOrder(b.site) || a.customer.localeCompare(b.customer));
 }
 function year(arg) {
-  if (!data.machines.length) return emptyState();
+  if (!data.machines.length) return emptyState('Year plan');
   const y = +arg || Math.floor(firstMonth() / 12), months = yearMonths(y), rows = yearRows(); let area = '';
-  return `<div class="head"><div><h1>Year plan ${y}</h1><p class="soft">Each cell shows the day and, under it, the number of machines.</p></div><div class="actions">${yearNav(y, x => '#/year/' + x)}<button data-act="excel">Export to Excel</button></div></div>
-  <div class="scroll" tabindex="0" role="region" aria-label="Year plan"><table class="year"><thead><tr><th>Customer</th>${months.map(i => `<th>${P.MONTHS[i % 12]}</th>`).join('')}</tr></thead><tbody>${rows.map(r => {
+  hero(`Year plan ${y}`, 'Every customer and the days their machines are due.');
+  return `<div class="bar"><div><strong>${plural(rows.length, 'site')}</strong><small>Each cell shows the day and, under it, the number of machines.</small></div><div class="bar-actions">${yearNav(y, x => '#/year/' + x)}<button class="button secondary" data-act="excel">Export to Excel</button></div></div>
+  <section class="card"><div class="scroll" tabindex="0" role="region" aria-label="Year plan"><table class="year"><thead><tr><th>Customer</th>${months.map(i => `<th>${P.MONTHS[i % 12]}</th>`).join('')}</tr></thead><tbody>${rows.map(r => {
     const h = r.area !== area ? `<tr class="area"><th colspan="13">${e(area = r.area)}</th></tr>` : '';
-    return h + `<tr><td><b>${e(r.customer)}</b><br><span class="soft small">${e(r.site)}, ${plural(r.n, 'machine')}</span></td>${months.map(i => `<td>${(r.cells[i] || []).map(v => { const open = v.jobs.some(j => j.status === 'open'); return `<a href="${visitLink(v)}" class="${!open ? 'done' : v.date < now ? 'late' : ''}" aria-label="${P.fmtDay(v.date)}, ${plural(v.jobs.length, 'machine')}">${P.DAYS[P.dow(v.date)]} ${+v.date.slice(8)}<small>${v.jobs.length}</small></a>`; }).join('')}</td>`).join('')}</tr>`;
-  }).join('')}</tbody></table></div>`;
+    return h + `<tr><td><b>${e(r.customer)}</b><br><span class="muted small">${e(r.site)}, ${plural(r.n, 'machine')}</span></td>${months.map(i => `<td>${(r.cells[i] || []).map(v => { const open = v.jobs.some(j => j.status === 'open'); return `<a href="${visitLink(v)}" class="${!open ? 'ok' : v.date < now ? 'late' : ''}" aria-label="${P.fmtDay(v.date)}, ${plural(v.jobs.length, 'machine')}">${P.DAYS[P.dow(v.date)]} ${+v.date.slice(8)}<small>${v.jobs.length}</small></a>`; }).join('')}</td>`).join('')}</tr>`;
+  }).join('')}</tbody></table></div></section>`;
 }
 
 // ---------- Visit ----------
@@ -131,97 +226,62 @@ function visit(key) {
   const v = visits(data.jobs).find(x => x.key === key);
   if (!v) return notFound();
   const c = contacts(v.machines), open = v.jobs.filter(j => j.status === 'open'), off = P.dayOff(v.date, P.stateOf(v.region), data.settings.daysOff);
-  return `<div class="head"><div><p><a href="#/schedule/${v.date.slice(0, 7)}">Schedule</a></p><h1>${e(v.customer)}</h1><p class="soft">${e(v.site)}. ${P.fmtDay(v.date)}${off ? ` <span class="err">(${e(off)})</span>` : ''}</p></div>
-    <div class="actions">${open.length ? '<button data-act="move" data-k="' + e(key) + '">Change date</button>' : ''}<button data-act="printVisit" data-k="${e(key)}">Print PM forms</button></div></div>
-  ${c.length ? `<div class="actions">${c.map(x => `<a class="btn" href="tel:${x.phone}">Call ${e(x.name)} ${e(x.phone)}</a><a class="btn" target="_blank" rel="noopener" href="https://wa.me/6${x.phone}?text=${encodeURIComponent(`Hi ${x.name}, we would like to service the Epson printer${v.machines.length > 1 ? 's' : ''} at ${v.customer} (${v.site}) on ${P.fmtDay(v.date)}. Is this date OK for you?`)}">WhatsApp ${e(x.name)}</a>`).join('')}</div>` : '<p class="err">No contact number. Add it on the machine page.</p>'}
-  <section><h2>${plural(v.jobs.length, 'machine')}</h2><div class="scroll"><table class="cards"><thead><tr><th>Location</th><th>Model</th><th>Serial number</th><th>Warranty</th><th>PM</th><th></th></tr></thead><tbody>${v.jobs.map((j, i) => { const m = v.machines[i]; return `<tr><td><b>${e(m.location)}</b></td><td>${e(m.model)}</td><td><a href="#/machine/${m.id}">${e(m.serial)}</a></td><td data-l="Warranty">${warrantyPill(m)}</td><td data-l="PM">${jobPill(j)}</td><td><a class="btn ${j.status === 'open' ? 'primary' : ''}" href="#/job/${j.id}">${j.status === 'open' ? started(j) ? 'Continue PM' : 'Start PM' : 'View report'}</a></td></tr>`; }).join('')}</tbody></table></div></section>`;
+  hero(v.customer, `${back('#/schedule/' + v.date.slice(0, 7), 'Schedule')} · ${e(v.site)} · ${P.fmtDay(v.date)}`);
+  return `<div class="bar"><div><strong>${c.length ? c.map(x => `${e(x.name)} ${e(x.phone)}`).join(' / ') : 'No contact number'}</strong><small>${off ? `This date is not a working day: ${e(off)}.` : c.length ? 'Confirm the date with the customer before you go.' : 'Add it on the machine page.'}</small></div>
+    <div class="bar-actions">${c.map(x => `<a class="button secondary" href="tel:${x.phone}">Call ${e(x.name)}</a><a class="button secondary" target="_blank" rel="noopener" href="https://wa.me/6${x.phone}?text=${encodeURIComponent(`Hi ${x.name}, we would like to service the Epson printer${v.machines.length > 1 ? 's' : ''} at ${v.customer} (${v.site}) on ${P.fmtDay(v.date)}. Is this date OK for you?`)}">WhatsApp ${e(x.name)}</a>`).join('')}${open.length ? `<button class="button secondary" data-act="move" data-k="${e(key)}">Change date</button>` : ''}<button class="button secondary" data-act="printVisit" data-k="${e(key)}">Print forms</button></div></div>
+  <section class="card"><div class="card-head"><h2>${plural(v.jobs.length, 'machine')}</h2>${visitPill(v)}</div><div class="scroll"><table class="cards"><thead><tr><th>Location</th><th>Model</th><th>Serial number</th><th>Warranty</th><th>PM</th><th></th></tr></thead><tbody>${v.jobs.map((j, i) => { const m = v.machines[i], id = e(encodeURIComponent(j.id)); return `<tr><td><b>${e(m.location)}</b></td><td>${e(m.model)}</td><td><a href="#/machine/${m.id}">${e(m.serial)}</a></td><td data-l="Warranty">${warrantyPill(m)}</td><td data-l="PM">${jobPill(j)}</td><td><div class="actions">${j.status === 'open' ? `<button class="button danger" data-act="skip" data-k="${e(j.id)}" aria-label="Skip PM for ${e(m.model)}, ${e(m.location)}">Skip</button><a class="button" href="#/record/${id}">${started(j) ? 'Continue' : 'Record visit'}</a>` : `<a class="button secondary" href="#/job/${id}">View</a>`}</div></td></tr>`; }).join('')}</tbody></table></div></section>`;
 }
 function jobPill(j) {
-  if (j.status === 'done') return problems(j).length ? '<span class="pill follow">Done, needs follow-up</span>' : '<span class="pill done">Done</span>';
+  if (j.status === 'done') return resultPill(j);
   if (j.status === 'skipped') return '<span class="pill">Skipped</span>';
-  return isLate(j) ? '<span class="pill late">Overdue</span>' : started(j) ? '<span class="pill follow">In progress</span>' : '<span class="pill">Planned</span>';
+  return isLate(j) ? '<span class="pill late">Overdue</span>' : started(j) ? '<span class="pill warn">In progress</span>' : '<span class="pill">Planned</span>';
 }
-const notFound = () => '<h1>Not found</h1><p>This item was moved or removed. <a href="#/schedule">Go to the schedule</a></p>';
+function notFound() { hero('Not found'); return `<section class="card"><div class="empty">This item was moved or removed. ${back('#/schedule', 'Go to the schedule')}</div></section>`; }
 
-// ---------- PM form ----------
+// ---------- Saved report ----------
 function jobView(id) {
   const j = job(id), m = j && mach(j.machineId);
   if (!m) return notFound();
-  const r = j.report || {}, info = P.modelInfo(m.model), back = '#/visit/' + encodeURIComponent(j.date + '|' + P.siteKey(m)), w = P.warranty(m, now), last = lastDone(m.id);
-  const head = `<div class="head"><div><p><a href="${back}">${e(m.customer)}, ${P.fmtDate(j.date)}</a></p><h1>${e(m.model)}, ${e(m.location)}</h1><p class="soft">Serial number ${e(m.serial)}</p></div><div class="actions"><button data-act="printJob" data-k="${e(id)}">Print PM form</button>${j.status === 'open' ? '' : `<button data-act="reopen" data-k="${e(id)}">Edit</button>`}</div></div>`;
-  const facts = `<dl class="facts"><div><dt>Warranty</dt><dd>${m.expiry ? `${w.key === 'expired' ? 'Expired' : 'Until'} ${P.fmtDate(m.expiry)}` : 'No date'}${m.pageLimit ? ` or ${num(m.pageLimit)} pages` : ''}</dd></div><div><dt>Last PM</dt><dd>${last && last.id !== j.id ? `${P.fmtDate(last.doneOn)}, ${num(last.report.pages)} pages` : 'None recorded'}</dd></div>${info.box ? `<div><dt>Maintenance box</dt><dd>${e(info.box)}</dd></div>` : ''}${info.rollers ? `<div><dt>Paper feed rollers</dt><dd>${e(info.rollers)}</dd></div>` : ''}</dl>`;
-  if (j.status === 'skipped') return head + facts + `<section><h2>Skipped</h2><p>${e(j.reason || 'No reason given')}</p></section>`;
-  if (j.status === 'done') return head + facts + `<section><h2>Completed ${P.fmtDate(j.doneOn)} by ${e(r.tech)}</h2>
-    <dl class="facts"><div><dt>Total pages</dt><dd>${num(r.pages)}</dd></div><div><dt>Colour pages</dt><dd>${num(r.colour) || 'Not recorded'}</dd></div><div><dt>Parts replaced</dt><dd>${e(r.parts) || 'None'}</dd></div><div><dt>Customer representative</dt><dd>${e(r.rep) || 'Not recorded'}</dd></div>${r.remarks ? `<div class="wide"><dt>Remarks</dt><dd>${e(r.remarks)}</dd></div>` : ''}</dl></section>
-    ${P.CHECKLIST.map(g => `<div class="group"><h3>${g.group}</h3><ul class="report">${g.items.map(([k, t]) => `<li><span>${t}</span><span class="pill ${r.checks[k] === 'problem' ? 'late' : r.checks[k] === 'na' ? '' : 'done'}">${RESULT[r.checks[k]]}</span></li>`).join('')}</ul></div>`).join('')}`;
-  return head + facts + `<form id="pm" data-id="${e(id)}" novalidate>
-    ${P.CHECKLIST.map(g => `<div class="group"><h3>${g.group}</h3>${g.items.map(([k, t]) => `<fieldset class="check" data-k="${k}"><legend>${t}</legend><div class="opts">${Object.entries(RESULT).map(([v, l]) => `<label><input type="radio" name="c_${k}" value="${v}"${r.checks?.[k] === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>`).join('')}</div>`).join('')}
-    <section><h2>Service details</h2><div class="grid">
-      ${field('Total page count', 'pages', r.pages, 'inputmode="numeric"', 'From the usage status sheet')}
-      ${field('Colour page count (optional)', 'colour', r.colour, 'inputmode="numeric"')}
-      ${field('Date completed', 'doneOn', r.doneOn || now, `type="date" max="${now}"`)}
-      ${field('Technician', 'tech', r.tech ?? (data.settings.technicians.length === 1 ? data.settings.technicians[0] : ''), 'list="techs"')}
-      <datalist id="techs">${options(data.settings.technicians)}</datalist>
-      ${field('Customer representative (optional)', 'rep', r.rep ?? '')}
-      ${field('Parts replaced (optional)', 'parts', r.parts, 'placeholder="Example: maintenance box"')}
-      <label class="f wide">Remarks<textarea name="remarks">${e(r.remarks)}</textarea></label></div></section>
-    <p class="err" role="alert" id="pmerr"></p>
-    <div class="bar"><button class="primary">Complete PM</button><button type="button" data-act="restOk">Mark the rest OK</button><span class="soft" id="left"></span></div>
-    <button type="button" class="danger" data-act="skip" data-k="${e(id)}">Skip this PM</button></form>`;
-}
-function readForm(f) {
-  const v = Object.fromEntries(new FormData(f)), checks = {};
-  P.CHECK_IDS.forEach(k => { if (v['c_' + k]) checks[k] = v['c_' + k]; });
-  const n = s => s.replace(/[^\d]/g, '');
-  return { checks, pages: n(v.pages), colour: n(v.colour), doneOn: v.doneOn, tech: v.tech.trim(), rep: v.rep.trim(), parts: v.parts.trim(), remarks: v.remarks.trim() };
-}
-function leftText() { const f = $('#pm'); if (!f) return; const n = P.CHECK_IDS.length - Object.keys(readForm(f).checks).length; $('#left').textContent = n ? `${plural(n, 'check')} left` : 'All checks filled'; }
-function draft() { const f = $('#pm'); if (!f) return; job(f.dataset.id).report = readForm(f); save(); leftText(); }
-function complete(f) {
-  const j = job(f.dataset.id), r = readForm(f), m = mach(j.machineId);
-  const miss = P.CHECK_IDS.filter(k => !r.checks[k]);
-  f.querySelectorAll('.check').forEach(x => x.classList.toggle('miss', miss.includes(x.dataset.k)));
-  const prev = lastDone(m.id);
-  const msg = miss.length ? `Fill in the ${plural(miss.length, 'check')} marked in red.` : !r.pages ? 'Enter the total page count.'
-    : prev && prev.doneOn <= r.doneOn && +r.pages < +prev.report.pages ? `Total pages cannot be lower than the last PM (${num(prev.report.pages)}).`
-    : !r.doneOn || r.doneOn > now ? 'Enter the date completed. It cannot be in the future.' : !r.tech ? 'Enter the technician name.'
-    : Object.values(r.checks).includes('problem') && !r.remarks ? 'Describe the problem in Remarks.' : '';
-  if (msg) { $('#pmerr').textContent = msg; const t = miss.length ? f.querySelector('.check.miss input') : f.elements[!r.pages || /pages/.test(msg) ? 'pages' : /date/.test(msg) ? 'doneOn' : /technician/.test(msg) ? 'tech' : 'remarks']; t.focus(); t.scrollIntoView({ block: 'center' }); return; }
-  Object.assign(j, { status: 'done', doneOn: r.doneOn, report: r });
-  if (!data.settings.technicians.includes(r.tech)) data.settings.technicians.push(r.tech);
-  save(); location.hash = '#/visit/' + encodeURIComponent(j.date + '|' + P.siteKey(m)); toast(`PM completed for ${m.model}, ${m.location}`);
+  if (j.status === 'open') return record(id);
+  const r = j.report || {}, k = e(id), skipped = j.status === 'skipped';
+  hero(`${m.customer}, ${m.model}`, `${back('#/record', 'Record visit')} · ${back('#/machine/' + m.id, m.serial)} · ${e(m.location)}`);
+  return `<div class="bar"><div><strong>${skipped ? `Skipped PM, ${P.fmtDate(j.date)}` : P.RESULTS[r.result]}</strong><small>${skipped ? e(j.reason) || 'No reason given' : `${P.fmtDate(j.doneOn)} by ${e(r.tech)}`}</small></div><div class="bar-actions">${skipped ? `<button class="button secondary" data-act="unskip" data-k="${k}">Plan again</button>` : `<button class="button secondary" data-act="printJob" data-k="${k}">Print report</button><a class="button secondary" href="#/record/${e(encodeURIComponent(id))}">Edit</a>${j.extra ? `<button class="button danger" data-act="remove" data-k="${k}">Delete</button>` : `<button class="button danger" data-act="undo" data-k="${k}">Undo</button>`}`}</div></div>
+  ${skipped ? '' : `<section class="card"><h2 class="section-title">Visit details</h2>${facts([['Page counter', num(r.pages)], ['Time on site', r.minutes ? plural(+r.minutes, 'minute') : ''], ['Parts used', e(r.parts)], r.colour && ['Colour pages', num(r.colour)], r.rep && ['Customer representative', e(r.rep)], ['Notes', e(r.notes), true]], 'three')}</section>
+  <section class="card"><h2 class="section-title">Maintenance checklist</h2>${P.TASKS.map(([t, l]) => `<div class="record"><strong>${l}</strong><span class="pill ${{ done: 'ok', issue: 'warn' }[r.tasks[t]] || ''}">${P.TASK_RESULT[r.tasks[t]] || 'Not marked'}</span></div>`).join('')}</section>`}`;
 }
 
 // ---------- Machines ----------
 let q = '', wf = 'all';
-const TESTS = { all: ['All', () => 1], expired: ['Warranty expired', m => P.warranty(m, now).key === 'expired'], soon: ['Expiring in 90 days', m => P.warranty(m, now).key === 'soon'], info: ['Missing details', m => P.missingInfo(m).length], follow: ['Needs follow-up', m => { const j = lastDone(m.id); return j && problems(j).length; }], retired: ['Removed', m => m.retired] };
+const TESTS = { all: ['All', () => 1], expired: ['Warranty expired', m => P.warranty(m, now).key === 'expired'], soon: ['Expiring in 90 days', m => P.warranty(m, now).key === 'soon'], info: ['Missing details', m => P.missingInfo(m).length], follow: ['Needs follow-up', m => { const j = lastVisit(m.id); return j && j.report.result !== 'ok'; }], retired: ['Removed', m => m.retired] };
 const pool = f => data.machines.filter(m => (f === 'retired' || !m.retired) && TESTS[f][1](m));
 function machines() {
-  if (!data.machines.length) return emptyState();
-  return `<div class="head"><h1>Machines</h1><div class="actions"><button data-act="addMachine">Add machine</button><button data-act="excel">Export to Excel</button></div></div>
-  <div class="tools"><input type="search" placeholder="Search customer, location, model, serial or contact" aria-label="Search machines" value="${e(q)}" data-in="q"></div>
-  <div class="chips">${Object.keys(TESTS).map(k => { const n = pool(k).length; return n || k === 'all' || k === wf ? `<button data-act="wf" data-k="${k}" aria-pressed="${wf === k}">${TESTS[k][0]} (${n})</button>` : ''; }).join('')}</div>
-  <div id="mlist">${machineTable()}</div>`;
+  if (!data.machines.length) return emptyState('Machines');
+  const n = pool('all').length;
+  hero('Machines', 'Warranty, contacts and PM dates for every asset.');
+  return `<div class="bar"><div><strong>${plural(n, 'asset')} loaded</strong><small>Stored in this browser. Nothing is uploaded.</small></div><div class="bar-actions"><button class="button secondary" data-act="addMachine">Add machine</button><button class="button secondary" data-act="excel">Export to Excel</button></div></div>
+  <section class="card"><div class="field"><label for="q">Find asset by customer, location, model or serial number</label><input id="q" type="search" value="${e(q)}" data-in="q"></div>
+  <div class="chips">${Object.keys(TESTS).map(k => { const c = pool(k).length; return c || k === 'all' || k === wf ? `<button data-act="wf" data-k="${k}" aria-pressed="${wf === k}">${TESTS[k][0]} (${c})</button>` : ''; }).join('')}</div>
+  <div id="mlist">${machineTable()}</div></section>`;
 }
 function machineTable() {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const list = pool(wf).filter(m => { const t = [m.customer, m.region, m.location, m.model, m.serial, m.contact].join(' ').toLowerCase(); return words.every(w => t.includes(w)); });
-  if (!list.length) return '<p class="soft">No machines match. Clear the search or choose another filter.</p>';
-  return `<div class="scroll"><table class="cards"><thead><tr><th>Customer</th><th>Model</th><th>Contact</th><th>Warranty until</th><th>Last PM</th><th>Next PM</th></tr></thead><tbody>${list.map(m => { const l = lastDone(m.id), n = nextOpen(m.id), c = P.parseContacts(m.contact)[0], miss = P.missingInfo(m); return `<tr><td><a href="#/machine/${m.id}">${e(m.customer)}</a><br><span class="soft">${e(m.location)}${m.location !== m.region ? ', ' + e(m.region) : ''}</span></td><td>${e(m.model)}<br><span class="soft">${e(m.serial)}</span></td><td>${c ? `${e(c.name)}<br><span class="soft">${e(c.phone)}</span>` : '<span class="err">Missing</span>'}</td><td data-l="Warranty">${m.expiry ? P.fmtDate(m.expiry) + ' ' : ''}${warrantyPill(m)}</td><td data-l="Last PM">${l ? P.fmtDate(l.doneOn) : 'None'}</td><td data-l="Next PM">${n ? `<a href="#/job/${n.id}">${P.fmtDate(n.date)}</a>` : 'None'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  if (!list.length) return '<div class="empty">No machines match. Clear the search or choose another filter.</div>';
+  return `<div class="scroll"><table class="cards"><thead><tr><th>Customer</th><th>Model</th><th>Contact</th><th>Warranty until</th><th>Last PM</th><th>Next PM</th></tr></thead><tbody>${list.map(m => { const l = lastDone(m.id), n = nextOpen(m.id), c = P.parseContacts(m.contact)[0], miss = P.missingInfo(m); return `<tr><td><a href="#/machine/${m.id}">${e(m.customer)}</a><br><span class="muted">${e(m.location)}${m.location !== m.region ? ', ' + e(m.region) : ''}</span></td><td>${e(m.model)}<br><span class="muted">${e(m.serial)}</span></td><td>${c ? `${e(c.name)}<br><span class="muted">${e(c.phone)}</span>` : '<span class="err">Missing</span>'}</td><td data-l="Warranty">${m.expiry ? P.fmtDate(m.expiry) + ' ' : ''}${warrantyPill(m)}</td><td data-l="Last PM">${l ? P.fmtDate(l.doneOn) : 'None'}</td><td data-l="Next PM">${n ? `<a href="#/record/${n.id}">${P.fmtDate(n.date)}</a>` : 'None'}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
   const js = jobsOf(id).sort((a, b) => a.date.localeCompare(b.date)), done = js.filter(j => j.status === 'done').sort((a, b) => a.doneOn.localeCompare(b.doneOn));
-  let avg = ''; if (done.length > 1) { const a = done[0], b = done.at(-1), d = P.daysBetween(a.doneOn, b.doneOn); if (d > 0) avg = num(Math.round((b.report.pages - a.report.pages) / d * 30.4)); }
+  const read = done.filter(j => j.report.pages); let avg = ''; if (read.length > 1) { const a = read[0], b = read.at(-1), d = P.daysBetween(a.doneOn, b.doneOn); if (d > 0) avg = num(Math.round((b.report.pages - a.report.pages) / d * 30.4)); }
   const miss = P.missingInfo(m), info = P.modelInfo(m.model);
-  return `<div class="head"><div><p><a href="#/machines">Machines</a></p><h1>${e(m.customer)}, ${e(m.location)}</h1><p class="soft">${e(m.model)}, serial number ${e(m.serial)}</p></div><div class="actions"><button data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? `<button data-act="unretire" data-k="${id}">Return to schedule</button>` : `<button class="danger" data-act="retire" data-k="${id}">Remove from schedule</button>`}</div></div>
-  ${miss.length ? `<p class="err">Missing: ${miss.join(', ')}</p><br>` : ''}
-  <dl class="facts"><div><dt>Region and area</dt><dd>${e(m.region)}, ${e(m.area)}</dd></div><div><dt>Contact</dt><dd>${e(m.contact) || 'None'}</dd></div><div><dt>Warranty</dt><dd>${P.fmtDate(m.start) || 'No date'} to ${P.fmtDate(m.expiry) || 'no date'} ${warrantyPill(m)}</dd></div>${m.pageLimit ? `<div><dt>Warranty page limit</dt><dd>${num(m.pageLimit)}${done.length ? `, now ${num(done.at(-1).report.pages)}` : ''}</dd></div>` : ''}<div><dt>PM interval</dt><dd>Every ${P.intervalOf(m, data.settings)} months</dd></div>${avg ? `<div><dt>Average pages a month</dt><dd>${avg}</dd></div>` : ''}${info.box ? `<div><dt>Maintenance box</dt><dd>${info.box}</dd></div>` : ''}${info.rollers ? `<div><dt>Paper feed rollers</dt><dd>${info.rollers}</dd></div>` : ''}</dl>
-  <section><h2>PM dates</h2>${js.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Planned</th><th>Status</th><th>Completed</th><th>Total pages</th><th>Technician</th></tr></thead><tbody>${js.map(j => `<tr><td><a href="#/job/${j.id}">${P.fmtDay(j.date)}</a></td><td>${jobPill(j)}</td><td${j.status === 'done' ? ' data-l="Completed"' : ''}>${j.status === 'done' ? P.fmtDate(j.doneOn) : ''}</td><td${j.status === 'done' ? ' data-l="Pages"' : ''}>${j.status === 'done' ? num(j.report.pages) : ''}</td><td>${j.status === 'done' ? e(j.report.tech) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="soft">No PM dates.</p>'}</section>`;
+  hero(`${m.customer}, ${m.location}`, `${back('#/machines', 'Machines')} · ${e(m.model)} · ${e(m.serial)}`);
+  return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details complete'}</strong><small>PM every ${plural(P.intervalOf(m, data.settings), 'month')}</small></div><div class="bar-actions">${m.retired ? `<button class="button secondary" data-act="unretire" data-k="${id}">Return to schedule</button>` : `<a class="button" href="#/record/${id}">Record visit</a>`}<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}</div></div>
+  <section class="card"><h2 class="section-title">Asset details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Contact', e(m.contact)], ['Warranty start', P.fmtDate(m.start)], ['Warranty expiry', `${P.fmtDate(m.expiry) || 'No date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty page limit', num(m.pageLimit)], read.length && ['Last page counter', num(read.at(-1).report.pages)], avg && ['Average pages a month', avg], info.box && ['Maintenance box code', info.box], info.rollers && ['Paper feed roller codes', info.rollers, true]], 'three')}</section>
+  <section class="card"><h2 class="section-title">PM dates</h2>${js.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Planned</th><th>Status</th><th>Completed</th><th>Page counter</th><th>Technician</th></tr></thead><tbody>${js.map(j => { const d = j.status === 'done', l = e(encodeURIComponent(j.id)); return `<tr><td><a href="#/${j.status === 'open' ? 'record' : 'job'}/${l}">${P.fmtDay(j.date)}</a></td><td>${jobPill(j)}</td><td${d ? ' data-l="Completed"' : ''}>${d ? P.fmtDate(j.doneOn) : ''}</td><td${d ? ' data-l="Page counter"' : ''}>${d ? num(j.report.pages) || 'Not recorded' : ''}</td><td>${d ? e(j.report.tech) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No PM dates.</div>'}</section>`;
 }
 async function machineDialog(m) {
   const isNew = !m; m = m || { customer: '', region: '', location: '', model: '', serial: '', start: '', expiry: '', contact: '' };
-  const v = await ask(isNew ? 'Add machine' : 'Edit machine', `<div class="grid">
+  const v = await ask(isNew ? 'Add machine' : 'Edit machine', `<div class="fields">
     ${field('Customer', 'customer', m.customer, 'list="dl1"')}<datalist id="dl1">${options([...new Set(data.machines.map(x => x.customer))])}</datalist>
     ${field('Region', 'region', m.region, 'list="dl2"')}<datalist id="dl2">${options([...new Set(data.machines.map(x => x.region))])}</datalist>
     ${field('Location or department', 'location', m.location)}
@@ -229,8 +289,8 @@ async function machineDialog(m) {
     ${field('Serial number', 'serial', m.serial, isNew ? '' : 'readonly')}
     ${field('Contact name and number', 'contact', m.contact, 'placeholder="Name | 0123456789"')}
     ${field('Warranty start', 'start', m.start, 'type="date"')}${field('Warranty end', 'expiry', m.expiry, 'type="date"')}
-    <label class="f">Area<select name="area">${options([['', 'Choose from location'], ...new Set([...P.AREAS.map(a => a.name), ...areaNames()])], isNew ? '' : m.area)}</select></label>
-    <label class="f">PM interval<select name="interval">${options([['', 'Same as model'], ...[1, 2, 3, 4, 6, 12].map(n => [n, `Every ${n} month${n > 1 ? 's' : ''}`])], m.interval || '')}</select></label></div>`, isNew ? 'Add machine' : 'Save', {
+    <div class="field"><label for="f_area">Area</label><select id="f_area" name="area">${options([['', 'Choose from location'], ...new Set([...P.AREAS.map(a => a.name), ...areaNames()])], isNew ? '' : m.area)}</select></div>
+    <div class="field"><label for="f_interval">PM interval</label><select id="f_interval" name="interval">${options([['', 'Same as model'], ...[1, 2, 3, 4, 6, 12].map(n => [n, `Every ${n} month${n > 1 ? 's' : ''}`])], m.interval || '')}</select></div></div>`, isNew ? 'Add machine' : 'Save', {
     check: v => !v.customer.trim() || !v.model.trim() || !v.serial.trim() ? 'Customer, model and serial number are required.' : isNew && mach(v.serial.trim().toUpperCase()) ? 'This serial number is already in the list.' : v.start && v.expiry && v.expiry < v.start ? 'Warranty end is before warranty start.' : '' });
   if (!v) return;
   Object.keys(v).forEach(k => { v[k] = v[k].trim(); });
@@ -246,15 +306,16 @@ async function machineDialog(m) {
 function settings() {
   const s = data.settings, count = f => data.machines.filter(m => !m.retired && f(m)).length;
   const ms = [...new Set(data.machines.map(m => m.model))].sort(), months = P.MONTHS.slice(0, 6).map((m, i) => [i, `${m} and ${P.MONTHS[i + 6]}`]);
-  return `<div class="head"><h1>Settings</h1></div>
-  ${data.machines.length ? `<form id="plan"><h2>PM plan</h2><p class="soft">Saving builds new future dates. Finished, overdue and hand-moved visits stay as they are.</p>
-  <section><h3>How often each model needs PM</h3><div class="scroll"><table class="cards"><thead><tr><th>Model</th><th>Machines</th><th>PM interval</th><th>Maintenance box</th></tr></thead><tbody>${ms.map(m => `<tr><td><b>${e(m)}</b></td><td data-l="Machines">${count(x => x.model === m)}</td><td><select name="i_${e(m)}" aria-label="PM interval for ${e(m)}">${options([1, 2, 3, 4, 6, 12].map(n => [n, `Every ${n} month${n > 1 ? 's' : ''}`]), s.intervals[m] || P.modelInfo(m).interval)}</select></td><td data-l="Maintenance box">${e(P.modelInfo(m).box)}</td></tr>`).join('')}</tbody></table></div></section>
-  <section><h3>When each area is visited</h3><p class="soft small">Six-month machines are done in these two months. Three-month machines in the same area are also done in between.</p><br><div class="scroll"><table class="cards"><thead><tr><th>Area</th><th>Machines</th><th>Months</th></tr></thead><tbody>${areaNames().map(a => `<tr><td><b>${e(a)}</b></td><td data-l="Machines">${count(x => x.area === a)}</td><td><select name="a_${e(a)}" aria-label="Months for ${e(a)}">${options(months, s.areaMonth[a])}</select></td></tr>`).join('')}</tbody></table></div></section>
-  <section class="grid">${field('Most machines in one day', 'perDay', s.perDay, 'type="number" min="1" max="50"')}${field('Most customers in one day', 'visitsPerDay', s.visitsPerDay, 'type="number" min="1" max="20"')}
-  <label class="f wide">Extra days off<textarea name="daysOff" placeholder="2027-02-05">${e(s.daysOff.join('\n'))}</textarea><span class="hint">One date per line, year-month-day. Weekends and 2027 public holidays are already skipped.</span></label></section>
-  <p class="err" role="alert" id="planerr"></p><br><button class="primary">Save and rebuild future dates</button></form>` : ''}
-  <section><h2>PM form</h2><form id="co" class="grid">${field('Company name on printed forms', 'company', s.company)}${field('Technicians', 'technicians', s.technicians.join(', '), '', 'Separate names with commas')}<div class="wide"><button>Save</button></div></form></section>
-  <section><h2>Data</h2><p class="soft">Everything is saved in this browser on this device only. Download a backup often, and use it to move to another computer or phone.</p><br><div class="actions"><button data-act="backup">Download backup</button><button data-act="restore">Restore a backup</button><button data-act="import">Import machines from Excel</button></div></section>`;
+  hero('Settings', 'PM intervals, visit months, forms and backups.');
+  return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button><button class="button secondary" data-act="import">Choose workbook</button></div></div>
+  <section class="card"><h2 class="section-title">Printed forms</h2><form id="co"><div class="fields">${field('Company name', 'company', s.company)}${field('Technicians', 'technicians', s.technicians.join(', '), '', 'Separate names with commas.')}</div><div class="actions after"><button class="button">Save</button></div></form></section>
+  ${data.machines.length ? `<form id="plan" class="card"><div class="card-head"><h2>PM plan</h2><span class="help">Finished, overdue and hand-moved visits stay as they are.</span></div>
+  <div class="scroll"><table class="cards"><thead><tr><th>Model</th><th>Machines</th><th>PM interval</th><th>Maintenance box code</th></tr></thead><tbody>${ms.map(m => `<tr><td><b>${e(m)}</b></td><td data-l="Machines">${count(x => x.model === m)}</td><td><select name="i_${e(m)}" aria-label="PM interval for ${e(m)}">${options([1, 2, 3, 4, 6, 12].map(n => [n, `Every ${plural(n, 'month')}`]), s.intervals[m] || P.modelInfo(m).interval)}</select></td><td data-l="Maintenance box">${e(P.modelInfo(m).box)}</td></tr>`).join('')}</tbody></table></div>
+  <p class="help after">Six-month machines are visited in the two months below. Three-month machines in the same area are also visited in between.</p><br>
+  <div class="scroll"><table class="cards"><thead><tr><th>Area</th><th>Machines</th><th>Months</th></tr></thead><tbody>${areaNames().map(a => `<tr><td><b>${e(a)}</b></td><td data-l="Machines">${count(x => x.area === a)}</td><td><select name="a_${e(a)}" aria-label="Months for ${e(a)}">${options(months, s.areaMonth[a])}</select></td></tr>`).join('')}</tbody></table></div>
+  <div class="fields after">${field('Most machines in one day', 'perDay', s.perDay, 'type="number" min="1" max="50"')}${field('Most customers in one day', 'visitsPerDay', s.visitsPerDay, 'type="number" min="1" max="20"')}
+  <div class="field full"><label for="f_off">Extra days off</label><textarea id="f_off" name="daysOff" placeholder="2027-02-05">${e(s.daysOff.join('\n'))}</textarea><div class="help">One date per line, year-month-day. Weekends and 2027 public holidays are already skipped.</div></div></div>
+  <p class="err after" role="alert" id="planerr"></p><div class="actions after"><button class="button">Save and rebuild future dates</button></div></form>` : ''}`;
 }
 async function savePlan(f) {
   const v = Object.fromEntries(new FormData(f)), s = data.settings, days = v.daysOff.split(/[\s,]+/).filter(Boolean), bad = days.find(d => !/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d)) || new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) !== d);
@@ -269,27 +330,28 @@ function pickFile(accept, cb) { const i = document.createElement('input'); i.typ
 
 // ---------- Excel ----------
 function excelSheets() {
-  const status = j => j.status === 'done' ? { v: problems(j).length ? 'Done, follow-up' : 'Done', s: 'done' } : j.status === 'skipped' ? 'Skipped' : isLate(j) ? { v: 'Overdue', s: 'late' } : 'Planned';
+  const status = j => j.status === 'done' ? { v: P.RESULTS[j.report.result], s: j.report.result === 'ok' ? 'done' : 'late' } : j.status === 'skipped' ? 'Skipped' : isLate(j) ? { v: 'Overdue', s: 'late' } : 'Planned';
   const cts = m => { const c = P.parseContacts(m.contact); return [c.map(x => x.name).join(' / '), c.map(x => x.phone).join(' / ')]; }, date = d => d ? { d } : '';
   const W = m => { const w = P.warranty(m, now); return w.key === 'expired' ? { v: 'Expired', s: 'late' } : w.label; };
   const active = data.machines.filter(m => !m.retired), at = data.jobs.map(j => P.monthIdx(j.date)), lo = Math.min(...at), months = at.length ? Array.from({ length: Math.max(...at) - lo + 1 }, (_, i) => lo + i) : [], rows = yearRows();
-  const sched = visits(data.jobs).flatMap(v => v.jobs.map((j, i) => { const m = v.machines[i], r = j.status === 'done' ? j.report : {}; return [{ d: j.date }, P.DAYS[P.dow(j.date)], m.area, m.customer, m.location, m.model, m.serial, ...cts(m), date(m.expiry), W(m), status(j), date(j.doneOn), r.tech || '', r.pages ? +r.pages : '', r.parts || '', r.remarks || j.reason || '']; }));
+  const sched = visits(data.jobs).flatMap(v => v.jobs.map((j, i) => { const m = v.machines[i], r = j.status === 'done' ? j.report : {}; return [{ d: j.date }, P.DAYS[P.dow(j.date)], m.area, m.customer, m.location, m.model, m.serial, ...cts(m), date(m.expiry), W(m), status(j), date(j.doneOn), r.tech || '', r.pages ? +r.pages : '', r.minutes ? +r.minutes : '', ...P.TASKS.map(([t]) => r.tasks ? P.TASK_RESULT[r.tasks[t]] || 'Not marked' : ''), r.parts || '', r.notes || j.reason || '']; }));
   return [
-    { name: 'PM Schedule', cols: [13, 6, 30, 30, 20, 12, 14, 20, 22, 14, 14, 15, 13, 16, 12, 22, 36], freeze: 0, rows: [['PM date', 'Day', 'Area', 'Customer', 'Location', 'Model', 'Serial number', 'Contact', 'Phone', 'Warranty until', 'Warranty', 'PM status', 'Completed', 'Technician', 'Total pages', 'Parts replaced', 'Remarks'], ...sched] },
-    { name: 'Year Plan', cols: [30, 30, 18, 10, ...months.map(() => 10)], freeze: 2, rows: [['Area', 'Customer', 'Site', 'Machines', ...months.map(P.monthLabel)], ...rows.map(r => [r.area, r.customer, r.site, r.n, ...months.map(i => { const c = r.cells[i]; if (!c) return ''; const done = c.every(v => v.jobs.every(j => j.status === 'done')); return c.length === 1 ? { d: c[0].date, s: done ? 'shortDone' : 'short' } : { v: c.map(v => P.fmtDate(v.date).slice(0, -5)).join(', '), ...(done && { s: 'done' }) }; })])] },
+    { name: 'PM Schedule', cols: [13, 6, 30, 30, 20, 12, 14, 20, 22, 14, 14, 27, 13, 16, 12, 10, ...P.TASKS.map(() => 14), 22, 36], freeze: 0, rows: [['PM date', 'Day', 'Area', 'Customer', 'Location', 'Model', 'Serial number', 'Contact', 'Phone', 'Warranty until', 'Warranty', 'PM status', 'Completed', 'Technician', 'Page counter', 'Minutes', ...P.TASKS.map(t => t[1]), 'Parts used', 'Notes'], ...sched] },
+    { name: 'Year Plan', cols: [30, 30, 18, 10, ...months.map(() => 10)], freeze: 2, rows: [['Area', 'Customer', 'Site', 'Machines', ...months.map(P.monthLabel)], ...rows.map(r => [r.area, r.customer, r.site, r.n, ...months.map(i => { const c = r.cells[i]; if (!c) return ''; const done = c.every(v => v.jobs.every(P.isDone)); return c.length === 1 ? { d: c[0].date, s: done ? 'shortDone' : 'short' } : { v: c.map(v => P.fmtDate(v.date).slice(0, -5)).join(', '), ...(done && { s: 'done' }) }; })])] },
     { name: 'Machines', cols: [6, 30, 15, 20, 12, 14, 14, 14, 14, 14, 20, 22, 12, 13, 13, 22], freeze: 0, rows: [['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial number', 'Warranty start', 'Warranty until', 'Warranty', 'Page limit', 'Contact', 'Phone', 'PM every (months)', 'Last PM', 'Next PM', 'Missing details'], ...active.map(m => [+m.no || m.no || '', m.customer, m.region, m.location, m.model, m.serial, date(m.start), date(m.expiry), W(m), m.pageLimit || '', ...cts(m), P.intervalOf(m, data.settings), date(lastDone(m.id)?.doneOn), date(nextOpen(m.id)?.date), P.missingInfo(m).join(', ')])] },
-    { name: 'PM Checklist', cols: [26, 82, 8, 8, 10, 8], freeze: 0, rows: [['Group', 'Check', 'OK', 'Fixed', 'Problem', 'N/A'], ...P.CHECKLIST.flatMap(g => g.items.map(([, t]) => [g.group, t, '', '', '', '']))] },
+    { name: 'PM Checklist', cols: [60, 10, 10, 14], freeze: 0, rows: [['Task', ...Object.values(P.TASK_RESULT)], ...P.TASKS.map(t => [t[1], '', '', ''])] },
   ];
 }
 
 // ---------- Print ----------
 function sheet(j) {
-  const m = mach(j.machineId), r = j.status === 'done' ? j.report : {}, c = P.parseContacts(m.contact)[0], info = P.modelInfo(m.model), co = data.settings.company;
+  const m = mach(j.machineId), r = j.status === 'done' ? j.report : { tasks: {} }, c = P.parseContacts(m.contact)[0], co = data.settings.company;
   const row = (a, b, x, y) => `<tr><td>${a}</td><td>${e(b)}</td><td>${x}</td><td>${e(y)}</td></tr>`;
-  return `<div class="sheet"><header><div><h1>Preventive maintenance report</h1>${co ? `<div>${e(co)}</div>` : ''}</div><div>PM date: <b>${P.fmtDate(j.doneOn || j.date)}</b></div></header>
-  <table class="info">${row('Customer', m.customer, 'Model', m.model)}${row('Location', m.location + (m.location !== m.region ? ', ' + m.region : ''), 'Serial number', m.serial)}${row('Contact', c ? `${c.name} ${c.phone}` : '', 'Warranty until', P.fmtDate(m.expiry) + (m.pageLimit ? ` or ${num(m.pageLimit)} pages` : ''))}${row('Total pages', num(r.pages), 'Colour pages', num(r.colour))}${row('Parts replaced', r.parts, 'Maintenance box code', info.box)}</table>
-  <table style="margin-top:7pt"><tr><th>Check</th>${Object.values(RESULT).map(t => `<th class="tick">${t}</th>`).join('')}</tr>${P.CHECKLIST.map(g => `<tr><td colspan="5"><b>${g.group}</b></td></tr>${g.items.map(([k, t]) => `<tr><td>${t}</td>${Object.keys(RESULT).map(o => `<td class="tick">${r.checks?.[k] === o ? '✓' : ''}</td>`).join('')}</tr>`).join('')}`).join('')}</table>
-  <h3>Remarks</h3><div class="remarks">${e(r.remarks)}</div>
+  return `<div class="sheet"><header><div><h1>Preventive maintenance report</h1>${co ? `<div>${e(co)}</div>` : ''}</div><div>Date: <b>${P.fmtDate(j.doneOn || j.date)}</b></div></header>
+  <table class="info">${row('Customer', m.customer, 'Model', m.model)}${row('Location', m.location + (m.location !== m.region ? ', ' + m.region : ''), 'Serial number', m.serial)}${row('Contact', c ? `${c.name} ${c.phone}` : '', 'Warranty expiry', P.fmtDate(m.expiry))}${row('Page counter', num(r.pages), 'Time on site', r.minutes ? plural(+r.minutes, 'minute') : '')}</table>
+  <h2>Maintenance checklist</h2><table><tr><th>Task</th>${Object.values(P.TASK_RESULT).map(t => `<th class="tick">${t}</th>`).join('')}</tr>${P.TASKS.map(([k, t]) => `<tr><td>${t}</td>${Object.keys(P.TASK_RESULT).map(o => `<td class="tick">${r.tasks[k] === o ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
+  <h2>Overall result</h2><p>${Object.entries(P.RESULTS).map(([k, t]) => `${r.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
+  <h2>Parts / consumables used</h2><div>${e(r.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(r.notes)}</div>
   <div class="sign"><div>Technician: ${e(r.tech)}<br>Date:</div><div>Customer: ${e(r.rep)}<br>Date and company stamp:</div></div></div>`;
 }
 function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skipped').map(sheet).join(''); window.print(); }
@@ -297,12 +359,12 @@ function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skippe
 // ---------- Actions ----------
 const act = {
   excel() { download(`PM schedule ${now}.xlsx`, window.XLSXWriter.workbook(excelSheets()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('Excel file downloaded'); },
-  backup() { download(`ArifPM backup ${now}.json`, [JSON.stringify(data)], 'application/json'); toast('Backup downloaded'); },
+  backup() { download(`Epson PM backup ${now}.json`, [JSON.stringify(data)], 'application/json'); toast('Backup downloaded'); },
   restore() { pickFile('.json,application/json', async file => {
     let d; try { d = JSON.parse(await file.text()); } catch { /* handled below */ }
-    if (!d || !Array.isArray(d.machines) || !Array.isArray(d.jobs) || !d.settings) return toast('This is not an Arif PM backup file');
-    if (data.machines.length && !await ask('Replace everything with this backup?', `<p>The backup has ${plural(d.machines.length, 'machine')} and ${plural(d.jobs.filter(j => j.status === 'done').length, 'completed PM')}. What is on this device now will be replaced.</p>`, 'Replace data', { danger: true })) return;
-    data = { ...d, settings: { ...P.defaultSettings(), ...d.settings } }; if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Backup restored');
+    if (!d || !Array.isArray(d.machines) || !Array.isArray(d.jobs) || !d.settings) return toast('This is not a backup file from this site');
+    if (data.machines.length && !await ask('Replace everything with this backup?', `<p>The backup has ${plural(d.machines.length, 'machine')} and ${plural(d.jobs.filter(j => j.status === 'done').length, 'saved visit')}. What is on this device now will be replaced.</p>`, 'Replace data', { danger: true })) return;
+    d = P.migrate(d); data = { ...d, settings: { ...P.defaultSettings(), ...d.settings } }; if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Backup restored');
   }); },
   import() { pickFile('.xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel', async file => {
     let res; try { res = /\.csv$/i.test(file.name) ? P.machinesFromCSV(await file.text()) : P.machinesFromSheets(await window.XLSXWriter.read(await file.arrayBuffer())); } catch (x) { return ask('Could not import', `<p>${e(x.message)}</p>`, 'Close'); }
@@ -312,15 +374,17 @@ const act = {
   }); },
   async move(k) {
     const v = visits(data.jobs).find(x => x.key === k), open = v.jobs.filter(j => j.status === 'open');
-    const r = await ask('Change visit date', `<p>${e(v.customer)}, ${e(v.site)}: ${plural(open.length, 'machine')}</p><div class="grid">${field('New date', 'date', v.date < now ? now : v.date, `type="date" min="${now}"`)}</div><br><p class="soft" id="dinfo"></p>`, 'Change date', { check: x => !x.date ? 'Choose a date.' : x.date < now ? 'Choose today or a later date.' : '' });
+    const r = await ask('Change visit date', `<p>${e(v.customer)}, ${e(v.site)}: ${plural(open.length, 'machine')}</p><div class="fields">${field('New date', 'date', v.date < now ? now : v.date, `type="date" min="${now}"`, '', 'full')}</div><br><p class="muted" id="dinfo"></p>`, 'Change date', { check: x => !x.date ? 'Choose a date.' : x.date < now ? 'Choose today or a later date.' : '' });
     if (!r) return;
     open.forEach(j => { j.date = r.date; j.pinned = true; }); save(); location.hash = '#/visit/' + encodeURIComponent(r.date + '|' + k.slice(11)); toast(`Moved to ${P.fmtDay(r.date)}`);
   },
   printVisit(k) { print(visits(data.jobs).find(x => x.key === k).jobs); },
   printJob(k) { print([job(k)]); },
-  reopen(k) { const j = job(k); j.status = 'open'; delete j.doneOn; delete j.reason; save(); render(); },
-  restOk() { const f = $('#pm'); P.CHECK_IDS.forEach(k => { if (!f.querySelector(`[name=c_${k}]:checked`)) f.querySelector(`[name=c_${k}][value=ok]`).checked = true; }); f.querySelectorAll('.miss').forEach(x => x.classList.remove('miss')); draft(); },
-  async skip(k) { const r = await ask('Skip this PM?', `<div class="grid">${field('Reason', 'reason', '', 'placeholder="Example: customer declined"')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim() }); save(); render(); },
+  showAll() { showAll = true; $('#saved').outerHTML = savedCard(); },
+  unskip(k) { const j = job(k); j.status = 'open'; delete j.reason; save(); go('#/record/' + encodeURIComponent(k)); },
+  async undo(k) { if (!await ask('Undo this visit?', '<p>The report is deleted and the PM goes back to planned.</p>', 'Undo visit', { danger: true })) return; const j = job(k); j.status = 'open'; delete j.doneOn; delete j.report; delete j.savedAt; save(); go('#/record'); toast('Visit removed. The PM is planned again'); },
+  async remove(k) { if (!await ask('Delete this visit?', '<p>The report is deleted. Planned PM dates do not change.</p>', 'Delete visit', { danger: true })) return; data.jobs = data.jobs.filter(j => j.id !== k); save(); go('#/record'); toast('Visit deleted'); },
+  async skip(k) { const r = await ask('Skip this PM?', `<div class="fields">${field('Reason', 'reason', '', 'placeholder="Example: customer declined"', '', 'full')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim() }); save(); render(); },
   wf(k) { wf = k; render(); },
   addMachine() { machineDialog(); }, editMachine(k) { machineDialog(mach(k)); },
   async retire(k) { if (!await ask('Remove from schedule?', '<p>Future PM dates are deleted. Past reports are kept, and you can return the machine later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed from schedule'); },
@@ -334,26 +398,32 @@ document.addEventListener('click', ev => {
 document.addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b) { ev.preventDefault(); act[b.dataset.act](b.dataset.k); } });
 document.addEventListener('submit', ev => {
   const f = ev.target; if (f.method === 'dialog') return; ev.preventDefault();
-  if (f.id === 'pm') complete(f); if (f.id === 'plan') savePlan(f);
+  if (f.id === 'pm') submit(f); if (f.id === 'plan') savePlan(f);
   if (f.id === 'co') { data.settings.company = f.company.value.trim(); data.settings.technicians = f.technicians.value.split(',').map(x => x.trim()).filter(Boolean); save(); toast('Saved'); }
 });
 document.addEventListener('input', ev => {
   if (ev.target.dataset.in === 'q') { q = ev.target.value; $('#mlist').innerHTML = machineTable(); }
-  if (ev.target.closest('#pm')) { ev.target.closest('.check')?.classList.remove('miss'); draft(); }
+  if (ev.target.closest('#pm') && ev.target.id !== 'asset') {
+    const c = ev.target.closest('.check'); if (c) { if (ev.target.tagName === 'SELECT') c.querySelector('input').checked = true; c.classList.remove('miss'); }
+    draft();
+  }
   const info = $('#dinfo'); if (info && ev.target.name === 'date') { const d = ev.target.value, js = data.jobs.filter(j => j.date === d && j.status === 'open'); info.textContent = d ? `${P.fmtDay(d)}${P.dayOff(d, '', data.settings.daysOff) ? ' is ' + P.dayOff(d, '', data.settings.daysOff) : ''}. ${js.length ? plural(js.length, 'machine') + ' already planned that day.' : 'Nothing else planned.'}` : ''; }
 });
-document.addEventListener('change', ev => { if (ev.target.dataset.ch === 'area') { areaFilter = ev.target.value; render(); } });
+document.addEventListener('change', ev => { if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.dataset.ch === 'area') { areaFilter = ev.target.value; render(); } });
 
 // ---------- Router ----------
-const routes = { schedule, year, visit, job: jobView, machines, machine: machineView, settings };
-const TAB = { visit: 'schedule', job: 'schedule', machine: 'machines' };
+const go = h => { if (location.hash === h) render(); else location.hash = h; };
+const routes = { record, schedule, year, visit, job: jobView, machines, machine: machineView, settings };
+const TAB = { visit: 'schedule', job: 'record', machine: 'machines' };
 function render() {
-  const [, r = 'schedule', arg] = location.hash.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
-  const name = routes[r] ? r : 'schedule';
+  const [, r = 'record', arg] = location.hash.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+  const name = routes[r] ? r : 'record';
   $('#view').innerHTML = routes[name](arg);
   document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === '#/' + (TAB[name] || name) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  document.title = ($('h1')?.textContent || 'Arif PM') + ' - Arif PM'; leftText();
+  document.title = name === 'record' ? 'Epson Preventive Maintenance' : $('#title').textContent + ' - Epson Preventive Maintenance';
+  assetWas = $('#asset')?.value || ''; if ($('#pm')) return;
+  formJob = '';
 }
-window.addEventListener('hashchange', () => { const month = /^#\/(schedule|year)\//.test(location.hash); render(); if (!month) { scrollTo(0, 0); $('#view').focus({ preventScroll: true }); } });
+window.addEventListener('hashchange', () => { const month = /^#\/(schedule|year)\//.test(location.hash); render(); if (!month) { scrollTo(0, 0); $('#title').focus({ preventScroll: true }); } });
 load(); render();
 })();

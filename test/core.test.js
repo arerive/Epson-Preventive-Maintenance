@@ -43,7 +43,7 @@ test('topping up changes nothing now and adds the new month later', () => {
 });
 test('rebuild keeps finished, overdue and hand-moved jobs', () => {
   const d = make(), js = d.jobs.filter(j => j.machineId === 'S002');
-  js[0].status = 'done'; js[0].doneOn = js[0].date; js[2].pinned = true; js[2].date = '2027-09-30';
+  js[0].status = 'done'; js[0].doneOn = js[0].date; js[0].report = { result: 'ok' }; js[2].pinned = true; js[2].date = '2027-09-30';
   d.settings.intervals['WF-M21000'] = 6; const late = js[1];
   P.plan(d, '2027-06-30');
   for (const j of [js[0], js[2], late]) assert.ok(d.jobs.includes(j));
@@ -70,3 +70,28 @@ test('reads back its own Excel export format, picking the machine sheet', async 
   assert.deepEqual(P.parseContacts(m.contact).map(c => c.phone), ['0121112222', '01133334444']);
 });
 test('old or wrong files give a clear message', async () => { await assert.rejects(X.read(Buffer.from('not a workbook, just some text')), /not an \.xlsx/); });
+const rec = (d, o) => P.recordVisit(d, { machineId: 'S002', doneOn: NOW, stamp: 1, report: { result: 'ok', tasks: {} }, ...o });
+test('a visit completes the nearest planned PM', () => {
+  const d = make(), first = d.jobs.find(j => j.machineId === 'S002');
+  assert.equal(rec(d, { doneOn: first.date }), first); assert.equal(first.status, 'done');
+  const far = d.jobs.find(j => j.machineId === 'S005'), n = d.jobs.length;
+  const extra = rec(d, { machineId: 'S005', doneOn: '2026-08-01' });
+  assert.ok(extra.extra); assert.equal(far.status, 'open'); assert.equal(d.jobs.length, n + 1);
+});
+test('unable to complete keeps the planned PM open, and can be corrected', () => {
+  const d = make(), first = d.jobs.find(j => j.machineId === 'S002');
+  const v = rec(d, { jobId: first.id, report: { result: 'unable', tasks: {} } });
+  assert.ok(v.extra); assert.equal(first.status, 'open'); assert.equal(P.isDone(v), false);
+  const n = d.jobs.length; P.plan(d, NOW, { keepOpen: true }); assert.equal(d.jobs.length, n);
+  rec(d, { jobId: first.id }); assert.equal(first.status, 'done');
+  rec(d, { jobId: first.id, doneOn: '2026-12-20' }); assert.equal(first.doneOn, '2026-12-20'); assert.equal(d.jobs.length, n);
+});
+test('version 1 reports are converted without losing answers', () => {
+  const d = make(), [a, b] = d.jobs.filter(j => j.machineId === 'S002'); d.version = 1; delete d.drafts;
+  Object.assign(a, { status: 'done', doneOn: NOW, report: { checks: { nozzle: 'problem', align: 'ok', ink: 'na', box: 'na', outside: 'fixed' }, pages: '100', tech: 'T', remarks: 'gap' } });
+  b.report = { checks: { glass: 'ok' }, tech: 'T', remarks: '' };
+  P.migrate(d);
+  assert.deepEqual(a.report.tasks, { exterior: 'done', quality: 'issue', supplies: 'na' });
+  assert.deepEqual([a.report.result, a.report.notes, a.report.checks.nozzle], ['follow', 'gap', 'problem']);
+  assert.equal(b.report, undefined); assert.equal(d.drafts.S002.tasks.scanner, 'done');
+});

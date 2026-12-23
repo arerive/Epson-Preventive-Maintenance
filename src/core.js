@@ -35,43 +35,52 @@ const MODELS = {
 };
 const modelInfo = m => MODELS[m] || { interval: 6, box: '', rollers: '' };
 
-// ---------- Checklist ----------
-const CHECKLIST = [
-  { group: 'Before you start', items: [
-    ['ask', 'Ask the user about jams, lines, colour or scan problems since the last visit'],
-    ['errors', 'Check the control panel for warnings and error messages'],
-  ]},
-  { group: 'Print quality', items: [
-    ['nozzle', 'Print a nozzle check. If there are gaps, run head cleaning and print it again'],
-    ['align', 'Check text and lines are straight and sharp. Align the print head if not'],
-  ]},
-  { group: 'Scanner and document feeder', items: [
-    ['glass', 'Clean the scanner glass and the narrow ADF glass strip'],
-    ['adf', 'Clean the ADF rollers with a soft damp cloth and let them dry. No alcohol or thinner'],
-    ['copy', 'Copy a page from the glass and from the ADF. No lines or marks'],
-  ]},
-  { group: 'Paper path', items: [
-    ['jam', 'Open the covers and remove paper scraps and dust'],
-    ['rollers', 'Clean the paper feed rollers and check them for wear'],
-    ['counter', 'Check the roller counter. Reset it only if rollers were replaced'],
-    ['cassette', 'Check every cassette: edge guides, paper size setting, dry paper'],
-    ['duplex', 'Print a two-sided page from each cassette without a jam'],
-  ]},
-  { group: 'Ink and maintenance box', items: [
-    ['ink', 'Check ink levels and spare stock on site'],
-    ['box', 'Check the maintenance box. The printer stops when it is full'],
-  ]},
-  { group: 'System', items: [
-    ['firmware', 'Check the firmware is up to date'],
-    ['network', 'Test network printing and scan to folder or email'],
-    ['password', 'Check the administrator password is not the default (serial number)'],
-  ]},
-  { group: 'Finish', items: [
-    ['outside', 'Clean the panel and covers. Check the power cable and space around the printer'],
-    ['demo', 'Show the user the test print and explain any problem found'],
-  ]},
+// ---------- Visit record ----------
+const TASKS = [
+  ['exterior', 'Clean exterior and control panel'],
+  ['scanner', 'Clean scanner glass and document feeder'],
+  ['paper', 'Inspect paper feed path and rollers'],
+  ['quality', 'Check print quality with a test page'],
+  ['supplies', 'Review consumables and maintenance alerts'],
+  ['operation', 'Confirm device operation and report faults'],
 ];
-const CHECK_IDS = CHECKLIST.flatMap(g => g.items.map(i => i[0]));
+const TASK_RESULT = { done: 'Done', na: 'N/A', issue: 'Issue found' };
+const RESULTS = { ok: 'Completed - serviceable', follow: 'Completed - follow-up required', unable: 'Unable to complete' };
+/* "Unable to complete" is a visit, but the PM itself is still outstanding. */
+const isDone = j => j.status === 'done' && j.report.result !== 'unable';
+
+/* Version 1 used a 19-point checklist. Fold it into the six tasks; the original answers stay in report.checks. */
+const V1 = { exterior: ['outside'], scanner: ['glass', 'adf', 'copy'], paper: ['jam', 'rollers', 'counter', 'cassette', 'duplex'], quality: ['nozzle', 'align'],
+  supplies: ['ink', 'box'], operation: ['ask', 'errors', 'firmware', 'network', 'password', 'demo'] };
+function migrate(data) {
+  data.drafts = data.drafts || {};
+  if (data.version >= 2) return data;
+  data.jobs.forEach(j => {
+    const r = j.report; if (!r) return;
+    const tasks = {};
+    for (const t in V1) { const c = V1[t].map(k => (r.checks || {})[k]).filter(Boolean); if (c.length) tasks[t] = c.includes('problem') ? 'issue' : c.every(x => x === 'na') ? 'na' : 'done'; }
+    const out = { ...r, tasks, notes: r.remarks || '', result: Object.values(tasks).includes('issue') ? 'follow' : 'ok' };
+    delete out.remarks; delete out.doneOn;
+    if (j.status === 'done') j.report = out;
+    else { data.drafts[j.machineId] = { ...out, result: '' }; delete j.report; }
+  });
+  data.version = 2;
+  return data;
+}
+
+/* Save a visit. It completes the chosen planned PM, or the nearest one due; otherwise it is kept as an extra visit. */
+function recordVisit(data, { machineId, jobId, doneOn, report, stamp }) {
+  const m = data.machines.find(x => x.id === machineId);
+  let j = data.jobs.find(x => x.id === jobId && x.machineId === machineId && x.status !== 'skipped');
+  if (j && j.extra) { Object.assign(j, { date: doneOn, doneOn, report }); return j; }
+  if (j && j.status === 'done') { j.status = 'open'; delete j.doneOn; delete j.report; }
+  if (!j) j = data.jobs.filter(x => x.machineId === machineId && x.status === 'open' && monthIdx(x.date) - monthIdx(doneOn) <= Math.floor(intervalOf(m, data.settings) / 2)).sort((a, b) => a.date.localeCompare(b.date))[0];
+  if (!j || report.result === 'unable') { j = { id: `${machineId}@visit-${stamp}`, machineId, slot: doneOn.slice(0, 7), date: doneOn, extra: true }; data.jobs.push(j); }
+  Object.assign(j, { status: 'done', doneOn, report });
+  delete data.drafts[machineId];
+  data.jobs.sort((a, b) => a.date.localeCompare(b.date));
+  return j;
+}
 
 // ---------- Areas ----------
 // Places are listed in driving order so neighbouring sites land on the same day.
@@ -258,7 +267,7 @@ function plan(data, now, { keepOpen = false } = {}) {
   const ids = new Set(active.map(m => m.id));
   assignAreaMonths(active, s);
   const jobs = data.jobs.filter(j => j.status !== 'open' || (ids.has(j.machineId) && (keepOpen || j.pinned || j.date <= now)));
-  const byMachine = {}; jobs.forEach(j => (byMachine[j.machineId] = byMachine[j.machineId] || []).push(j));
+  const byMachine = {}; jobs.filter(j => j.status !== 'done' || isDone(j)).forEach(j => (byMachine[j.machineId] = byMachine[j.machineId] || []).push(j));
   const first = monthIdx(from), last = Math.max(monthIdx(s.planStart), monthIdx(now)) + 11;
 
   for (let mi = first; mi <= last; mi++) {
@@ -323,9 +332,9 @@ function mergeMachines(data, incoming) {
   });
   return { added, updated };
 }
-const emptyData = () => ({ version: 1, machines: [], jobs: [], settings: defaultSettings() });
+const emptyData = () => ({ version: 2, machines: [], jobs: [], drafts: {}, settings: defaultSettings() });
 
-const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, CHECKLIST, CHECK_IDS, AREAS,
+const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, TASKS, TASK_RESULT, RESULTS, isDone, migrate, recordVisit, AREAS,
   stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, machinesFromSheets, warranty, missingInfo,
   defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, emptyData };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PM = api;
