@@ -95,3 +95,17 @@ test('version 1 reports are converted without losing answers', () => {
   assert.deepEqual([a.report.result, a.report.notes, a.report.checks.nozzle], ['follow', 'gap', 'problem']);
   assert.equal(b.report, undefined); assert.equal(d.drafts.S002.tasks.scanner, 'done');
 });
+const LOCK = require('../src/lock.js');
+test('the locked database opens only with its password and gives every device the same dates', async () => {
+  const a = make(), text = JSON.stringify(await LOCK.seal(P.shared(a), 'a-long-test-password'));
+  a.machines.forEach(m => assert.ok(!text.includes(m.customer) && !text.includes(m.id)));
+  await assert.rejects(LOCK.open(JSON.parse(text), 'a-long-test-passwore'));
+  const b = P.emptyData(); P.useShared(b, await LOCK.open(JSON.parse(text), ' a-long-test-password '), NOW);
+  assert.deepEqual(b.jobs, P.plan({ ...P.emptyData(), machines: a.machines, settings: a.settings }, NOW).jobs);
+  assert.equal(b.machines.length, a.machines.length);
+});
+test('loading the database on a device with visits keeps them', () => {
+  const a = make(), d = make(); const j = d.jobs.find(x => x.machineId === 'S002'); rec(d, { jobId: j.id }); d.settings.perDay = 3;
+  const before = JSON.stringify(d.jobs); P.useShared(d, JSON.parse(JSON.stringify(P.shared(a))), NOW);
+  assert.equal(JSON.stringify(d.jobs), before); assert.equal(d.settings.perDay, 3);
+});

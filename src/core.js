@@ -328,14 +328,27 @@ function mergeMachines(data, incoming) {
   let added = 0, updated = 0;
   incoming.forEach(m => {
     const i = data.machines.findIndex(x => x.id === m.id);
-    if (i < 0) { data.machines.push(m); added++; } else { data.machines[i] = { ...data.machines[i], ...m, interval: data.machines[i].interval }; updated++; }
+    if (i < 0) { data.machines.push(m); added++; } else { data.machines[i] = { ...data.machines[i], ...m, interval: data.machines[i].interval || m.interval }; updated++; }
   });
   return { added, updated };
+}
+/* The part of the data that belongs in the shared database: machines and plan rules, no visits.
+   The rules give every device the same PM dates. */
+function shared(data) {
+  const { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff } = data.settings;
+  return { machines: data.machines, settings: { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff } };
+}
+/* Load the shared database. A device that already has machines keeps its own plan rules, dates and visits. */
+function useShared(data, content, now) {
+  if (!data.machines.length) Object.assign(data.settings, content.settings);
+  const res = mergeMachines(data, content.machines);
+  plan(data, now, { keepOpen: true });
+  return res;
 }
 const emptyData = () => ({ version: 2, machines: [], jobs: [], drafts: {}, settings: defaultSettings() });
 
 const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, TASKS, TASK_RESULT, RESULTS, isDone, migrate, recordVisit, AREAS,
   stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, machinesFromSheets, warranty, missingInfo,
-  defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, emptyData };
+  defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, shared, useShared, emptyData };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PM = api;
 })(typeof window !== 'undefined' ? window : globalThis);
