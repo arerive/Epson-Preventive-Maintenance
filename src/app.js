@@ -82,7 +82,7 @@ const facts = (list, cls = '') => `<dl class="asset-summary ${cls}">${list.filte
 const back = (href, text) => `<a href="${href}">${e(text)}</a>`;
 
 // ---------- Locked database on GitHub ----------
-const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/yamaharazef-hub/arifpm/upload/arena/141919c7-arifpm/data';   // branch that GitHub Pages serves
+const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/arerive/Epson-Preventive-Maintenance/upload/main/data';   // branch that GitHub Pages serves
 const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
 let box = window.PM_BOX || null, unlocked = false, fetching;
 let master, me, team;   // the opened database, the signed-in user and (super admin only) all users with their keys. In memory only.
