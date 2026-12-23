@@ -82,7 +82,7 @@ const back = (href, text) => `<a href="${href}">${e(text)}</a>`;
 // ---------- Locked database on GitHub ----------
 const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/yamaharazef-hub/arifpm/upload/arena/141919c7-arifpm/data';   // branch that GitHub Pages serves
 const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
-let box = window.PM_BOX || null, unlocked = false, fetching;
+let box = window.PM_BOX || null, unlocked = false, fetching, password = '', master;   // password and master (the opened database) stay in memory only
 if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); } catch { /* no copy yet */ }
 async function fetchBox() {
   if (!/^http/.test(location.protocol)) return;
@@ -111,14 +111,15 @@ async function unlock(f) {
   let content; try { content = await window.LOCK.open(box, f.pw.value); } catch { return err('That password is not correct.'); }
   if (!data.machines.length || box.saved > (data.dbSaved || '')) {
     P.useShared(data, content, now); data.dbSaved = box.saved; save(); toast(`${plural(content.machines.length, 'asset')} loaded from the database`);
-  }
+  } else { P.checkPending(data, content); save(); }
+  password = f.pw.value.trim(); master = content;
   unlocked = true; render(); $('#title').focus({ preventScroll: true });
 }
 async function lockFile(f) {
   const pw = f.newpw.value.trim(), b = f.querySelector('button');
   $('#lockerr').textContent = pw.length < 12 ? 'Use at least 12 characters. The locked file is public, so a short password can be guessed.' : ''; if (pw.length < 12) return f.newpw.focus();
   b.disabled = true; const sealed = await window.LOCK.seal(P.shared(data), pw); b.disabled = false;
-  data.dbSaved = sealed.saved; save(); download('database.json', [JSON.stringify(sealed, null, 1) + '\n'], 'application/json'); toast('Locked file downloaded. Now upload it to GitHub');
+  download('database.json', [JSON.stringify(sealed, null, 1) + '\n'], 'application/json'); toast('Locked file downloaded. Now upload it to GitHub');
 }
 // ---------- Dashboard (home page) ----------
 const recordRow = (href, title, sub, pill) => `<a class="record" href="${e(href)}"><span><strong>${title}</strong><small>${sub}</small></span>${pill}</a>`;
@@ -275,7 +276,7 @@ function machines(arg) {
   if (TESTS[arg]) wf = arg;
   const n = pool('all').length;
   hero('Machines', 'Warranty, contacts and PM dates for every asset.');
-  return `<div class="bar"><div><strong>${plural(n, 'asset')} loaded</strong><small>Stored in this browser. Nothing is uploaded.</small></div><div class="bar-actions"><button class="button secondary" data-act="addMachine">Add machine</button><button class="button secondary" data-act="excel">Export to Excel</button></div></div>
+  return `<div class="bar"><div><strong>${plural(n, 'asset')} loaded</strong><small>Stored in this browser. Nothing is uploaded.</small></div><div class="bar-actions"><button class="button secondary" data-act="addMachine">Add new record</button><button class="button secondary" data-act="excel">Export to Excel</button></div></div>
   <section class="card"><div class="field"><label for="q">Find asset by customer, location, model or serial number</label><input id="q" type="search" value="${e(q)}" data-in="q"></div>
   <div class="chips">${Object.keys(TESTS).map(k => { const c = pool(k).length; return c || k === 'all' || k === wf ? `<button data-act="wf" data-k="${k}" aria-pressed="${wf === k}">${TESTS[k][0]} (${c})</button>` : ''; }).join('')}</div>
   <div id="mlist">${machineTable()}</div></section>`;
@@ -296,39 +297,49 @@ function machineView(id) {
   <section class="card"><h2 class="section-title">Asset details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Contact', e(m.contact)], ['Warranty start', P.fmtDate(m.start)], ['Warranty expiry', `${P.fmtDate(m.expiry) || 'No date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty page limit', num(m.pageLimit)], read.length && ['Last page counter', num(read.at(-1).report.pages)], avg && ['Average pages a month', avg], info.box && ['Maintenance box code', info.box], info.rollers && ['Paper feed roller codes', info.rollers, true]], 'three')}</section>
   <section class="card"><h2 class="section-title">PM dates</h2>${js.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Planned</th><th>Status</th><th>Completed</th><th>Page counter</th><th>Technician</th></tr></thead><tbody>${js.map(j => { const d = j.status === 'done', l = e(encodeURIComponent(j.id)); return `<tr><td><a href="${j.status === 'open' ? e(visitLink({ key: j.date + '|' + P.siteKey(m) })) : '#/job/' + l}">${P.fmtDay(j.date)}</a></td><td>${jobPill(j)}</td><td${d ? ' data-l="Completed"' : ''}>${d ? P.fmtDate(j.doneOn) : ''}</td><td${d ? ' data-l="Page counter"' : ''}>${d ? num(j.report.pages) || 'Not recorded' : ''}</td><td>${d ? e(j.report.tech) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No PM dates.</div>'}</section>`;
 }
+const cleanSerial = s => s.toUpperCase().replace(/\s/g, '');
+/* Marks a record as not on GitHub yet. */
+const touch = id => { data.pending[id] = data.pending[id] || 'edit'; };
 async function machineDialog(m) {
   const isNew = !m; m = m || { customer: '', region: '', location: '', model: '', serial: '', start: '', expiry: '', contact: '' };
-  const v = await ask(isNew ? 'Add machine' : 'Edit machine', `<div class="fields">
-    ${field('Customer', 'customer', m.customer, 'list="dl1"')}<datalist id="dl1">${options([...new Set(data.machines.map(x => x.customer))])}</datalist>
+  const v = await ask(isNew ? 'Add new record' : 'Edit record', `${isNew ? `<p class="muted">Record No. ${P.nextNo(data)} in the database. PM dates are planned for you.</p>` : ''}<div class="fields">
+    ${field('Customer (end user) *', 'customer', m.customer, 'list="dl1"')}<datalist id="dl1">${options([...new Set(data.machines.map(x => x.customer))])}</datalist>
     ${field('Region', 'region', m.region, 'list="dl2"')}<datalist id="dl2">${options([...new Set(data.machines.map(x => x.region))])}</datalist>
     ${field('Location or department', 'location', m.location)}
-    ${field('Model', 'model', m.model, 'list="dl3"')}<datalist id="dl3">${options(Object.keys(P.MODELS))}</datalist>
-    ${field('Serial number', 'serial', m.serial, isNew ? '' : 'readonly')}
+    ${field('Model *', 'model', m.model, 'list="dl3"')}<datalist id="dl3">${options(Object.keys(P.MODELS))}</datalist>
+    ${field('Serial number *', 'serial', m.serial, isNew ? 'autocapitalize="characters" spellcheck="false"' : 'readonly')}
     ${field('Contact name and number', 'contact', m.contact, 'placeholder="Name | 0123456789"')}
     ${field('Warranty start', 'start', m.start, 'type="date"')}${field('Warranty end', 'expiry', m.expiry, 'type="date"')}
     <div class="field"><label for="f_area">Area</label><select id="f_area" name="area">${options([['', 'Choose from location'], ...new Set([...P.AREAS.map(a => a.name), ...areaNames()])], isNew ? '' : m.area)}</select></div>
-    <div class="field"><label for="f_interval">PM interval</label><select id="f_interval" name="interval">${options([['', 'Same as model'], ...[1, 2, 3, 4, 6, 12].map(n => [n, `Every ${n} month${n > 1 ? 's' : ''}`])], m.interval || '')}</select></div></div>`, isNew ? 'Add machine' : 'Save', {
-    check: v => !v.customer.trim() || !v.model.trim() || !v.serial.trim() ? 'Customer, model and serial number are required.' : isNew && mach(v.serial.trim().toUpperCase()) ? 'This serial number is already in the list.' : v.start && v.expiry && v.expiry < v.start ? 'Warranty end is before warranty start.' : '' });
+    <div class="field"><label for="f_interval">PM interval</label><select id="f_interval" name="interval">${options([['', 'Same as model'], ...[1, 2, 3, 4, 6, 12].map(n => [n, `Every ${n} month${n > 1 ? 's' : ''}`])], m.interval || '')}</select></div></div>`, isNew ? 'Add record' : 'Save', {
+    check: v => !v.customer.trim() || !v.model.trim() || !v.serial.trim() ? 'Customer, model and serial number are required.' : isNew && !/^[A-Z0-9-]+$/.test(cleanSerial(v.serial)) ? 'Use only letters, numbers and dashes in the serial number.' : isNew && mach(cleanSerial(v.serial)) ? `This serial number is already in the database (${mach(cleanSerial(v.serial)).customer}).` : v.start && v.expiry && v.expiry < v.start ? 'Warranty end is before warranty start.' : '' });
   if (!v) return;
   Object.keys(v).forEach(k => { v[k] = v[k].trim(); });
-  const serial = v.serial.toUpperCase(), loc = P.locate(v.region, v.location), same = !isNew && v.region === m.region && v.location === m.location;
-  const out = { ...m, ...v, model: v.model.toUpperCase(), serial, id: serial, site: same ? m.site : loc.site, area: v.area || loc.area };
+  const serial = isNew ? cleanSerial(v.serial) : m.serial, loc = P.locate(v.region, v.location), same = !isNew && v.region === m.region && v.location === m.location;
+  const out = { ...m, ...v, model: v.model.toUpperCase(), serial, id: isNew ? serial : m.id, ...(isNew && { no: P.nextNo(data) }), site: same ? m.site : loc.site, area: v.area || loc.area };
   const changed = isNew || out.area !== m.area || String(out.interval || '') !== String(m.interval || '') || out.model !== m.model;
-  if (isNew) data.machines.push(out); else { if (changed) data.jobs = data.jobs.filter(j => j.machineId !== m.id || j.status !== 'open' || j.date <= now || j.pinned); data.machines[data.machines.findIndex(x => x.id === m.id)] = out; }
-  P.plan(data, now, { keepOpen: true }); save(); toast(isNew ? 'Machine added and scheduled' : 'Machine saved');
-  if (isNew) location.hash = '#/machine/' + serial; else render();
+  if (isNew) { data.machines.push(out); data.pending[serial] = 'new'; } else { touch(m.id); if (changed) data.jobs = data.jobs.filter(j => j.machineId !== m.id || j.status !== 'open' || j.date <= now || j.pinned); data.machines[data.machines.findIndex(x => x.id === m.id)] = out; }
+  P.plan(data, now, { keepOpen: true }); save(); toast(isNew ? `Record No. ${out.no} added` : 'Record saved');
+  if (isNew && page(location.href) !== 'settings') location.hash = '#/machine/' + serial; else render();
 }
 
 // ---------- Settings ----------
+function databaseCard() {
+  const ids = Object.keys(data.pending).filter(mach), list = ids.slice(0, 10), n = pool('all').length;
+  return `<section class="card" id="db"><div class="card-head"><h2>Database</h2><span class="help">${box ? `Last saved to GitHub ${savedDay(box.saved)}` : ''}</span></div>
+    <div class="addrow"><p class="muted">${plural(n, 'record')}. Add a printer one at a time here.</p><button class="button" data-act="addMachine">Add new record</button></div>
+    ${ids.length ? `<h3 class="after">Not on GitHub yet (${ids.length})</h3>${list.map(id => { const m = mach(id), isNew = data.pending[id] === 'new'; return `<div class="record"><span><strong><a href="#/machine/${e(id)}">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</a></strong><small>${isNew ? 'New record' : 'Changed'}${m.no ? `, No. ${e(m.no)}` : ''}${m.location ? ` · ${e(m.location)}` : ''}</small></span>${isNew ? `<button class="button danger" data-act="dropNew" data-k="${e(id)}" aria-label="Delete ${e(m.customer)}, ${e(m.serial)}">Delete</button>` : ''}</div>`; }).join('')}${ids.length > 10 ? `<p class="help after">And ${ids.length - 10} more.</p>` : ''}` : ''}
+    ${window.LOCK.ready() ? `<form id="lock" class="publish"><h3>Save to GitHub</h3><p class="muted">${ids.length ? 'These records are only on this device. Save them to GitHub so every device gets them.' : 'Everything on this device is already on GitHub. Do this again after you add or change records.'} Saved visits are not included.</p>
+    <div class="field"><label for="f_newpw">Database password</label><input id="f_newpw" name="newpw" type="password" value="${e(password)}" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="help">Already filled in. Type a new one only if you want to change it for everyone.</div></div>${showBox}<p class="err" role="alert" id="lockerr"></p>
+    <div class="actions"><button class="button${ids.length ? '' : ' secondary'}">1. Download locked file</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub</a></div><p class="help after">On GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again to check that the list above is clear.</p></form>` : ''}</section>`;
+}
 function settings() {
   const s = data.settings, count = f => data.machines.filter(m => !m.retired && f(m)).length;
   const ms = [...new Set(data.machines.map(m => m.model))].sort(), months = P.MONTHS.slice(0, 6).map((m, i) => [i, `${m} and ${P.MONTHS[i + 6]}`]);
-  hero('Settings', 'PM intervals, visit months, forms and backups.');
+  hero('Settings', 'Database records, PM intervals, forms and backups.');
   return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button><button class="button secondary" data-act="import">Choose workbook</button></div></div>
+  ${databaseCard()}
   <section class="card"><h2 class="section-title">Printed forms</h2><form id="co"><div class="fields">${field('Company name', 'company', s.company)}${field('Technicians', 'technicians', s.technicians.join(', '), '', 'Separate names with commas.')}</div><div class="actions after"><button class="button">Save</button></div></form></section>
-  ${data.machines.length && window.LOCK.ready() ? `<section class="card"><div class="card-head"><h2>Save the database to GitHub</h2><span class="help">${box ? `Last saved ${savedDay(box.saved)}` : ''}</span></div><p class="muted">Do this after you add or change machines. Saved visits are not included. When a newer database is on GitHub, its machine details replace the ones on this device.</p>
-    <form id="lock" class="after"><div class="field"><label for="f_newpw">Password for the file</label><input id="f_newpw" name="newpw" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="help">Use the current password, or a new one to change it. Every technician needs this password.</div></div>${showBox}<p class="err" role="alert" id="lockerr"></p>
-    <div class="actions"><button class="button">1. Download locked file</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub</a></div><p class="help after">On GitHub, drop in the file with the name <b>database.json</b> and choose Commit changes.</p></form></section>` : ''}
   ${data.machines.length ? `<form id="plan" class="card"><div class="card-head"><h2>PM plan</h2><span class="help">Finished, overdue and hand-moved visits stay as they are.</span></div>
   <div class="scroll"><table class="cards"><thead><tr><th>Model</th><th>Machines</th><th>PM interval</th><th>Maintenance box code</th></tr></thead><tbody>${ms.map(m => `<tr><td><b>${e(m)}</b></td><td data-l="Machines">${count(x => x.model === m)}</td><td><select name="i_${e(m)}" aria-label="PM interval for ${e(m)}">${options([1, 2, 3, 4, 6, 12].map(n => [n, `Every ${plural(n, 'month')}`]), s.intervals[m] || P.modelInfo(m).interval)}</select></td><td data-l="Maintenance box">${e(P.modelInfo(m).box)}</td></tr>`).join('')}</tbody></table></div>
   <p class="help after">Six-month machines are visited in the two months below. Three-month machines in the same area are also visited in between.</p><br>
@@ -384,13 +395,14 @@ const act = {
     let d; try { d = JSON.parse(await file.text()); } catch { /* handled below */ }
     if (!d || !Array.isArray(d.machines) || !Array.isArray(d.jobs) || !d.settings) return toast('This is not a backup file from this site');
     if (data.machines.length && !await ask('Replace everything with this backup?', `<p>The backup has ${plural(d.machines.length, 'machine')} and ${plural(d.jobs.filter(j => j.status === 'done').length, 'saved visit')}. What is on this device now will be replaced.</p>`, 'Replace data', { danger: true })) return;
-    d = P.migrate(d); data = { ...d, settings: { ...P.defaultSettings(), ...d.settings } }; if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Backup restored');
+    d = P.migrate(d); data = { ...d, settings: { ...P.defaultSettings(), ...d.settings } }; P.checkPending(data, master); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Backup restored');
   }); },
   import() { pickFile('.xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel', async file => {
     let res; try { res = /\.csv$/i.test(file.name) ? P.machinesFromCSV(await file.text()) : P.machinesFromSheets(await window.XLSXWriter.read(await file.arrayBuffer())); } catch (x) { return ask('Could not import', `<p>${e(x.message)}</p>`, 'Close'); }
     const fresh = res.machines.filter(m => !mach(m.id)).length, x = res.machines.find(m => m.expiry);
     if (!await ask('Import machines?', `<p>${plural(fresh, 'new machine')} and ${plural(res.machines.length - fresh, 'machine')} to update. PM history stays.</p>${x ? `<br><p>Date check: warranty for ${e(x.customer)} ends ${P.fmtDate(x.expiry)}.</p>` : ''}${res.skipped.length ? `<br><p class="err">Not imported: ${res.skipped.slice(0, 8).map(s => `row ${s.row} (${s.why})`).join(', ')}${res.skipped.length > 8 ? ` and ${res.skipped.length - 8} more` : ''}</p>` : ''}`, 'Import')) return;
-    P.mergeMachines(data, res.machines); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Machines imported');
+    res.machines.forEach(m => { const x = mach(m.id); if (!x) data.pending[m.id] = 'new'; else touch(m.id); });
+    P.mergeMachines(data, res.machines); P.checkPending(data, master); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Machines imported');
   }); },
   async move(k) {
     const v = visits(data.jobs).find(x => x.key === k), open = v.jobs.filter(j => j.status === 'open');
@@ -406,9 +418,15 @@ const act = {
   async remove(k) { if (!await ask('Delete this visit?', '<p>The report is deleted. Planned PM dates do not change.</p>', 'Delete visit', { danger: true })) return; data.jobs = data.jobs.filter(j => j.id !== k); save(); go('#/record'); toast('Visit deleted'); },
   async skip(k) { const r = await ask('Skip this PM?', `<div class="fields">${field('Reason', 'reason', '', 'placeholder="Example: customer declined"', '', 'full')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim() }); save(); render(); },
   wf(k) { go('#/machines/' + k); },
+  async dropNew(k) {
+    const m = mach(k);
+    if (jobsOf(k).some(j => j.status === 'done')) return toast('This record has saved visits. Delete those visits first');
+    if (!await ask('Delete this new record?', `<p>${e(m.customer)}, ${e(m.model)}, ${e(m.serial)}. Its planned PM dates are deleted too.</p>`, 'Delete record', { danger: true })) return;
+    data.machines = data.machines.filter(x => x.id !== k); data.jobs = data.jobs.filter(j => j.machineId !== k); delete data.pending[k]; delete data.drafts[k]; save(); render(); toast('Record deleted');
+  },
   addMachine() { machineDialog(); }, editMachine(k) { machineDialog(mach(k)); },
-  async retire(k) { if (!await ask('Remove from schedule?', '<p>Future PM dates are deleted. Past reports are kept, and you can return the machine later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed from schedule'); },
-  unretire(k) { mach(k).retired = false; P.plan(data, now, { keepOpen: true }); save(); render(); toast('Returned to schedule'); },
+  async retire(k) { if (!await ask('Remove from schedule?', '<p>Future PM dates are deleted. Past reports are kept, and you can return the machine later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; touch(k); data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed from schedule'); },
+  unretire(k) { mach(k).retired = false; touch(k); P.plan(data, now, { keepOpen: true }); save(); render(); toast('Returned to schedule'); },
 };
 // Embedded file viewers resolve "#/..." against the parent page and go blank, so set the hash directly.
 document.addEventListener('click', ev => {

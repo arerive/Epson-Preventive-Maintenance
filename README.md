@@ -25,7 +25,7 @@ Records are saved in that browser on that device only. Use **Settings > Download
 
 To update it, either:
 
-- on the site, go to **Settings > Save the database to GitHub**, download the locked file and upload it to `data/`, or
+- on the site, go to **Settings > Database**, choose **Add new record** (or edit a machine), then download the locked file and upload it to `data/`. Records that are not on GitHub yet are listed there, or
 - put the list in `private/machines.csv` and run `node save-database.mjs`. The password is in `private/password.txt`.
 
 A new password protects the new file only. Older versions in the Git history still open with the old password.

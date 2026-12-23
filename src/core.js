@@ -53,7 +53,7 @@ const isDone = j => j.status === 'done' && j.report.result !== 'unable';
 const V1 = { exterior: ['outside'], scanner: ['glass', 'adf', 'copy'], paper: ['jam', 'rollers', 'counter', 'cassette', 'duplex'], quality: ['nozzle', 'align'],
   supplies: ['ink', 'box'], operation: ['ask', 'errors', 'firmware', 'network', 'password', 'demo'] };
 function migrate(data) {
-  data.drafts = data.drafts || {};
+  data.drafts = data.drafts || {}; data.pending = data.pending || {};
   if (data.version >= 2) return data;
   data.jobs.forEach(j => {
     const r = j.report; if (!r) return;
@@ -328,7 +328,7 @@ function mergeMachines(data, incoming) {
   let added = 0, updated = 0;
   incoming.forEach(m => {
     const i = data.machines.findIndex(x => x.id === m.id);
-    if (i < 0) { data.machines.push(m); added++; } else { data.machines[i] = { ...data.machines[i], ...m, interval: data.machines[i].interval || m.interval }; updated++; }
+    if (i < 0) { data.machines.push(m); added++; } else { data.machines[i] = { ...data.machines[i], ...m, interval: 'interval' in m ? m.interval : data.machines[i].interval }; updated++; }
   });
   return { added, updated };
 }
@@ -338,17 +338,26 @@ function shared(data) {
   const { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff } = data.settings;
   return { machines: data.machines, settings: { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff } };
 }
-/* Load the shared database. A device that already has machines keeps its own plan rules, dates and visits. */
+const DB_FIELDS = ['no', 'customer', 'region', 'location', 'site', 'area', 'model', 'serial', 'start', 'expiry', 'pageLimit', 'contact', 'interval', 'retired'];
+const sameRecord = (a, b) => DB_FIELDS.every(k => String(a[k] || '') === String(b[k] || ''));
+/* data.pending lists records added ('new') or changed ('edit') here that the shared database does not have yet. */
+function checkPending(data, content) {
+  const inDb = new Map(content.machines.map(m => [m.id, m])), was = data.pending; data.pending = {};
+  data.machines.forEach(m => { const r = inDb.get(m.id); if (!r) data.pending[m.id] = 'new'; else if (was[m.id] && !sameRecord(m, r)) data.pending[m.id] = 'edit'; });
+}
+const nextNo = data => String(Math.max(0, ...data.machines.map(m => +m.no || 0)) + 1);
+/* Load the shared database. A device that already has machines keeps its own plan rules, dates, visits and pending records. */
 function useShared(data, content, now) {
   if (!data.machines.length) Object.assign(data.settings, content.settings);
-  const res = mergeMachines(data, content.machines);
+  checkPending(data, content);
+  const res = mergeMachines(data, content.machines.filter(m => !data.pending[m.id]).map(m => ({ interval: '', retired: false, ...m })));
   plan(data, now, { keepOpen: true });
   return res;
 }
-const emptyData = () => ({ version: 2, machines: [], jobs: [], drafts: {}, settings: defaultSettings() });
+const emptyData = () => ({ version: 2, machines: [], jobs: [], drafts: {}, pending: {}, settings: defaultSettings() });
 
 const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, TASKS, TASK_RESULT, RESULTS, isDone, migrate, recordVisit, AREAS,
   stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, machinesFromSheets, warranty, missingInfo,
-  defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, shared, useShared, emptyData };
+  defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, shared, useShared, checkPending, nextNo, emptyData };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PM = api;
 })(typeof window !== 'undefined' ? window : globalThis);

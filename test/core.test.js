@@ -109,3 +109,15 @@ test('loading the database on a device with visits keeps them', () => {
   const before = JSON.stringify(d.jobs); P.useShared(d, JSON.parse(JSON.stringify(P.shared(a))), NOW);
   assert.equal(JSON.stringify(d.jobs), before); assert.equal(d.settings.perDay, 3);
 });
+test('new and changed records stay on the device until the shared database has them', () => {
+  const copy = x => JSON.parse(JSON.stringify(x)), d = make(), old = copy(P.shared(d));
+  assert.equal(P.nextNo({ machines: [{ no: '97' }, { no: '' }] }), '98');
+  d.machines.push({ ...d.machines[0], id: 'NEW1', serial: 'NEW1', no: P.nextNo(d) }); d.pending.NEW1 = 'new';
+  d.machines[0].contact = 'Changed | 0120000000'; d.pending[d.machines[0].id] = 'edit';
+  const newer = copy(old); newer.machines[1].contact = 'Other device | 0130000000';
+  P.useShared(d, newer, NOW);
+  assert.equal(d.machines[0].contact, 'Changed | 0120000000'); assert.equal(d.machines[1].contact, 'Other device | 0130000000');
+  assert.deepEqual(d.pending, { NEW1: 'new', [d.machines[0].id]: 'edit' });
+  assert.ok(d.jobs.some(j => j.machineId === 'NEW1'));
+  P.checkPending(d, copy(P.shared(d))); assert.deepEqual(d.pending, {});
+});

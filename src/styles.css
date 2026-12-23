@@ -107,6 +107,7 @@ i.active { --w: #167b61; } i.soon { --w: #e09a3a; } i.expired { --w: #c9483d; } 
 .progress b { font-size: 34px; line-height: 1.1; } .progress em { font-style: normal; font-size: 19px; color: var(--muted); font-weight: 600; }
 .track { height: 12px; border-radius: 6px; background: #e4edf1; margin-top: 12px; overflow: hidden; } .track i { display: block; height: 100%; background: #167b61; }
 .stack { display: grid; gap: 19px; align-content: start; min-width: 0; } .stack > .card + .card { margin-top: 0; }
+.addrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; } .publish { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); } .publish h3 { margin-bottom: 4px; } .publish .field { margin-top: 12px; max-width: 420px; }
 .locked nav { display: none; }
 .unlock { max-width: 560px; margin-inline: auto; } .unlock > * + * { margin-top: 12px; } .unlock h2 { font-size: 20px; }
 .show { display: flex; gap: 8px; align-items: center; font-weight: 400; margin-top: 10px; width: fit-content; cursor: pointer; } .show input { width: 17px; height: 17px; accent-color: #128b9c; } form .err:empty { display: none; } #lock .err { margin-top: 10px; } #lock .actions { margin-top: 14px; }
