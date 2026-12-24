@@ -40,6 +40,15 @@ test('no signature means no image object, but the signing lines stay', () => {
   assert.ok(s.includes('(Technician: Arif)'));
   assert.ok(s.includes('(Customer: Ali)'));
 });
+test('technician and customer signatures embed as two images', () => {
+  const s = text(PDF.build([page({ techSign: sign })]));
+  assert.equal((s.match(/DCTDecode/g) || []).length, 2);
+  assert.ok(s.includes('/Im1') && s.includes('/Im2'));
+  assert.ok(s.includes('/Im2 Do'), 'technician signature drawn');
+  const only = text(PDF.build([page({ sign: '', techSign: sign })]));
+  assert.equal((only.match(/DCTDecode/g) || []).length, 1);
+  assert.ok(only.includes('/Im2 Do') && !only.includes('/Im1 Do'));
+});
 test('text wrapping breaks long words and keeps lines within the width', () => {
   assert.deepEqual(PDF.wrap('one two three', 7), ['one two', 'three']);
   assert.ok(PDF.wrap('x'.repeat(30), 10).every(l => l.length <= 10));

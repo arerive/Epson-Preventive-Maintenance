@@ -210,16 +210,16 @@ function dashboard() {
 
 // ---------- Record visit ----------
 let formJob = '';   // planned PM or saved visit the form was opened for
-let showAll = false, formSign = '';   // customer signature drawn on the pad, kept with the form until submit
+let showAll = false, formSign = '', formTechSign = '';   // customer and technician signatures drawn on the pads, kept with the form until submit
 const TECHNICIANS = ['Arif', 'Domo', 'Syahmi', 'Hafizi', 'Azwan'];   // choices in the Record visit dropdown
-const blank = () => ({ tasks: {}, pages: '', minutes: '', result: '', parts: '', notes: '', tech: '', rep: '', custSign: '', doneOn: now });
+const blank = () => ({ tasks: {}, pages: '', minutes: '', result: '', parts: '', notes: '', tech: '', techSign: '', rep: '', custSign: '', doneOn: now });
 const RESULT_PILL = { ok: ['ok', 'Completed'], follow: ['warn', 'Follow-up required'], unable: ['warn', 'Unable to complete'] };
 const resultPill = j => `<span class="pill ${RESULT_PILL[j.report.result][0]}">${RESULT_PILL[j.report.result][1]}</span>`;
 function record(arg) {
   const j = arg && job(arg), m = mach(j ? j.machineId : arg), n = data.machines.filter(x => !x.retired).length, edit = j && j.status === 'done';
   formJob = j && j.status !== 'skipped' ? j.id : '';
   const r = { ...blank(), ...(edit ? { ...j.report, doneOn: j.doneOn } : m && data.drafts[m.id]) };
-  formSign = r.custSign || '';
+  formSign = r.custSign || ''; formTechSign = r.techSign || '';
   const techs = [...TECHNICIANS];   // keep a previously saved technician visible if it is not in the list
   if (r.tech && !techs.includes(r.tech)) techs.push(r.tech);
   hero('Preventive maintenance', 'Record a service visit against an asset in the Epson equipment database.');
@@ -241,8 +241,9 @@ function record(arg) {
       ${field('Parts / consumables used', 'parts', r.parts, 'placeholder="Part, quantity or none"')}
       <div class="field full"><label for="f_notes">Findings and follow-up notes</label><textarea id="f_notes" name="notes" placeholder="Record faults found, recommendations or next steps">${e(r.notes)}</textarea></div>
     </div>
-    <h2 class="section-title next"><span class="step">03</span> Customer signature</h2>
+    <h2 class="section-title next"><span class="step">03</span> Signatures</h2>
     <div class="fields after">
+      <div class="field full"><label>Technician signature</label><div class="signbox"><canvas id="techsignpad" width="720" height="260" aria-label="Technician signature pad"></canvas></div><div class="help">Technician signs here after completing the checklist. Optional.</div><div class="actions after"><button type="button" class="button secondary" id="techsignclear">Clear signature</button></div></div>
       ${field('Customer representative name', 'rep', r.rep || '', 'placeholder="Name of person who received the service"')}
       <div class="field full"><label>Customer signature</label><div class="signbox"><canvas id="signpad" width="720" height="260" aria-label="Customer signature pad"></canvas></div><div class="help">Ask the customer to sign on this device. Optional — leave blank if the customer cannot sign.</div><div class="actions after"><button type="button" class="button secondary" id="signclear">Clear signature</button></div></div>
     </div></section>
@@ -268,9 +269,9 @@ function assetSummary(m) {
 function readForm(f) {
   const v = Object.fromEntries(new FormData(f)), tasks = {};
   P.TASKS.forEach(([k]) => { if (v['t_' + k]) tasks[k] = v['s_' + k]; });
-  return { tasks, pages: v.pages, minutes: v.minutes, result: v.result, parts: v.parts.trim(), notes: v.notes.trim(), tech: v.tech.trim(), rep: (v.rep || '').trim(), custSign: formSign || '', doneOn: v.doneOn };
+  return { tasks, pages: v.pages, minutes: v.minutes, result: v.result, parts: v.parts.trim(), notes: v.notes.trim(), tech: v.tech.trim(), techSign: formTechSign || '', rep: (v.rep || '').trim(), custSign: formSign || '', doneOn: v.doneOn };
 }
-const hasWork = r => Object.keys(r.tasks).length || r.pages || r.minutes || r.result || r.parts || r.notes || r.rep || r.custSign;
+const hasWork = r => Object.keys(r.tasks).length || r.pages || r.minutes || r.result || r.parts || r.notes || r.techSign || r.rep || r.custSign;
 const editing = () => formJob && job(formJob)?.status === 'done';
 /* Keep half-filled forms, one per asset, so closing the browser loses nothing. */
 function draft() {
@@ -280,24 +281,27 @@ function draft() {
   if (hasWork(r)) data.drafts[id] = r; else delete data.drafts[id];
   save();
 }
-/* The pad exports a small JPEG on a white ground, so it stays light in the saved visit and prints/PDFs cleanly. */
-function captureSign() {
-  const cv = $('#signpad'); if (!cv) return formSign || '';
+/* Each pad exports a small JPEG on a white ground, so it stays light in the saved visit and prints/PDFs cleanly. */
+function captureSign(cv) {
   const t = document.createElement('canvas'); t.width = cv.width; t.height = cv.height;
   const x = t.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, t.width, t.height); x.drawImage(cv, 0, 0);
   return t.toDataURL('image/jpeg', 0.65);
 }
-function initSignpad() {
-  const cv = $('#signpad'); if (!cv || cv.dataset.ready) return; cv.dataset.ready = '1';
+function wirePad(cvId, clearId, initial, set) {
+  const cv = $(cvId); if (!cv || cv.dataset.ready) return; cv.dataset.ready = '1';
   const ctx = cv.getContext('2d'); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.strokeStyle = '#17406b';
-  if (formSign) { const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0, cv.width, cv.height); img.src = formSign; }
+  if (initial) { const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0, cv.width, cv.height); img.src = initial; }
   let down = false, last = null;
   const pos = ev => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height]; };
   cv.addEventListener('pointerdown', ev => { ev.preventDefault(); down = true; last = pos(ev); try { cv.setPointerCapture(ev.pointerId); } catch { /* mouse only */ } ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(last[0] + 0.1, last[1] + 0.1); ctx.stroke(); });
   cv.addEventListener('pointermove', ev => { if (!down) return; const p = pos(ev); ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); last = p; });
-  const end = () => { if (!down) return; down = false; formSign = captureSign(); draft(); };
+  const end = () => { if (!down) return; down = false; set(captureSign(cv)); draft(); };
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
-  const clear = $('#signclear'); if (clear) clear.onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); formSign = ''; draft(); toast('Signature cleared'); };
+  const clear = $(clearId); if (clear) clear.onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); set(''); draft(); toast('Signature cleared'); };
+}
+function initSignpad() {
+  wirePad('#techsignpad', '#techsignclear', formTechSign, v => { formTechSign = v; });
+  wirePad('#signpad', '#signclear', formSign, v => { formSign = v; });
 }
 let assetWas = '';
 function pickAsset(id) {
@@ -501,7 +505,7 @@ function sheet(j) {
   <h2>Maintenance checklist</h2><table><tr><th>Task</th>${Object.values(P.TASK_RESULT).map(t => `<th class="tick">${t}</th>`).join('')}</tr>${P.TASKS.map(([k, t]) => `<tr><td>${t}</td>${Object.keys(P.TASK_RESULT).map(o => `<td class="tick">${r.tasks[k] === o ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
   <h2>Overall result</h2><p>${Object.entries(P.RESULTS).map(([k, t]) => `${r.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
   <h2>Parts / consumables used</h2><div>${e(r.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(r.notes)}</div>
-  <div class="sign"><div>Technician: ${e(r.tech)}<br>Date:</div><div class="${r.custSign ? 'signed' : ''}">${r.custSign ? `<img class="custsign" src="${e(r.custSign)}" alt="Customer signature">` : ''}<span>Customer: ${e(r.rep)}<br>Date and company stamp:</span></div></div></div>`;
+  <div class="sign"><div class="${r.techSign ? 'signed' : ''}">${r.techSign ? `<img class="custsign" src="${e(r.techSign)}" alt="Technician signature">` : ''}<span>Technician: ${e(r.tech)}<br>Date:</span></div><div class="${r.custSign ? 'signed' : ''}">${r.custSign ? `<img class="custsign" src="${e(r.custSign)}" alt="Customer signature">` : ''}<span>Customer: ${e(r.rep)}<br>Date and company stamp:</span></div></div></div>`;
 }
 function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skipped').map(sheet).join(''); window.print(); }
 
@@ -513,7 +517,7 @@ function sheetData(j) {
       ['Completed', P.fmtDate(j.doneOn)], ['Page counter', r.pages ? num(r.pages) : ''], ['Time on site', r.minutes ? plural(+r.minutes, 'minute') : ''],
       ['Parts / consumables used', r.parts || ''], ['Technician', r.tech || ''], ['Overall result', P.RESULTS[r.result] || '']],
     checklist: P.TASKS.map(([k, t]) => [t, r.tasks ? P.TASK_RESULT[r.tasks[k]] || 'Not marked' : 'Not marked']),
-    notes: r.notes || j.reason || '', tech: r.tech || '', rep: r.rep || '', sign: r.custSign || '' };
+    notes: r.notes || j.reason || '', tech: r.tech || '', techSign: r.techSign || '', rep: r.rep || '', sign: r.custSign || '' };
 }
 const pdfBlob = js => new Blob([window.PMPDF.build(js.map(sheetData))], { type: 'application/pdf' });
 function pdfName(js) { const m = mach(js[0].machineId), r = js[0].report || {}; return `Epson PM report ${m.serial} ${r.doneOn || js[0].date}.pdf`; }
