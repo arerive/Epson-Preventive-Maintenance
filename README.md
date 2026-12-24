@@ -17,7 +17,7 @@ To import your own Excel file (.xlsx or .csv), open the site and choose **Choose
 
 For one offline file with the locked database inside, run `node build.mjs` and open `private/ArifPM.html`. It asks for the same passwords.
 
-Records are saved in that browser on that device only. Use **Settings > Download backup** often.
+Records are saved in that browser on that device first. To sync between devices, see **Sync between devices** in Settings. Use **Settings > Download backup** often as well.
 
 ## Users and page access
 
@@ -30,7 +30,16 @@ Page access controls what the site shows. It is not strong protection against a 
 
 ## Database
 
-`data/database.json` holds the machine list, the PM plan rules and the users, locked with AES-256. Saved visits are not in it. This repository is public, so anyone can download the locked file: keep passwords long, and never write them in this repository.
+`data/database.json` holds the machine list, the PM plan rules, the users and the saved visits the super admin has published, locked with AES-256. This repository is public, so anyone can download the locked file: keep passwords long, and never write them in this repository.
+
+### Sync between devices
+
+There is no server, so sync uses the locked database file plus one small file sent by hand:
+
+1. **Super admin → everyone:** after adding/changing machines, users or visits, the super admin uses **Save to GitHub** as below. Every device then loads the new machines, plan and visits when it next opens the site, or immediately with **Sync now** in Settings (no password re-entry).
+2. **Technician → super admin:** a technician taps **Send my visits to super admin** (Record visit page or Settings) and sends the downloaded encrypted visits file to the super admin. The super admin chooses **Import technician visits** in Settings; visits merge by machine and date (the newer copy wins, deletions included). The super admin then does **Save to GitHub**, and step 1 sends those visits to every device.
+
+The visits file is locked with a sync key kept inside the database, so only people who can open the database can read it. The first time with this version, the super admin must **Save to GitHub** once before technicians can send visits.
 
 Each password opens a personal key, which opens the data key (`src/lock.js`). The data key changes at every save, so a removed user cannot open later versions. Older versions in the Git history still open with the passwords of that time.
 

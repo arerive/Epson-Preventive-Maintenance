@@ -41,18 +41,30 @@ async function seal(content, team, saved = new Date().toISOString()) {
     vault: await enc(team.adminKey, Object.fromEntries(team.users.map(u => [u.id, u.key]))),
     data: await enc(dataKey, { ...content, team: { changed: team.changed, users: list } }) };
 }
+/* Builds the open result for one user entry. It also carries the user key and data key for this session only,
+   so the app can open a newer published database ("sync now") without asking for the password again. */
+async function opened(box, u, userKey, payload) {
+  const { dataKey, adminKey } = payload, content = await dec(dataKey, box.data), me = content.team.users.find(x => x.id === u.id);
+  if (!adminKey) return { content, me, key: userKey, dataKey };
+  const keys = await dec(adminKey, box.vault), locks = Object.fromEntries(box.users.map(x => [x.id, x.lock]));
+  return { content, me, key: userKey, dataKey, team: { salt: box.salt, adminKey, changed: content.team.changed, users: content.team.users.map(x => ({ ...x, key: keys[x.id], lock: locks[x.id] })) } };
+}
 /* Resolves to { content, me, team }. team is only there for a super admin. Throws when no user has this password. */
 async function open(box, password) {
   const k = await fromPassword(password, box.salt, box.rounds);
   for (const u of box.users) {
     let own; try { own = await dec(k, u.lock); } catch { continue; }
-    const { dataKey, adminKey } = await dec(own.key, u.key), content = await dec(dataKey, box.data), me = content.team.users.find(x => x.id === u.id);
-    if (!adminKey) return { content, me };
-    const keys = await dec(adminKey, box.vault), locks = Object.fromEntries(box.users.map(x => [x.id, x.lock]));
-    return { content, me, team: { salt: box.salt, adminKey, changed: content.team.changed, users: content.team.users.map(x => ({ ...x, key: keys[x.id], lock: locks[x.id] })) } };
+    return opened(box, u, own.key, await dec(own.key, u.key));
   }
   throw new Error('Wrong password');
 }
-const api = { FORMAT, newTeam, newPassword, setPassword, owner, seal, open, enc, dec, ready: () => !!subtle() };
+/* Like open(), but with a user key kept from an earlier open in this tab. Returns undefined when the key
+   no longer opens this version (for example the password was changed and saved since). */
+async function openKey(box, key) {
+  if (!key) return undefined;
+  for (const u of box.users) { let payload; try { payload = await dec(key, u.key); } catch { continue; } return opened(box, u, key, payload); }
+  return undefined;
+}
+const api = { FORMAT, newTeam, newPassword, newKey: () => random(32), setPassword, owner, seal, open, openKey, enc, dec, ready: () => !!subtle() };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LOCK = api;
 })(typeof window !== 'undefined' ? window : globalThis);

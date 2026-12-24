@@ -53,7 +53,7 @@ const isDone = j => j.status === 'done' && j.report.result !== 'unable';
 const V1 = { exterior: ['outside'], scanner: ['glass', 'adf', 'copy'], paper: ['jam', 'rollers', 'counter', 'cassette', 'duplex'], quality: ['nozzle', 'align'],
   supplies: ['ink', 'box'], operation: ['ask', 'errors', 'firmware', 'network', 'password', 'demo'] };
 function migrate(data) {
-  data.drafts = data.drafts || {}; data.pending = data.pending || {};
+  data.drafts = data.drafts || {}; data.pending = data.pending || {}; data.tombstones = data.tombstones || [];
   if (data.version >= 2) return data;
   data.jobs.forEach(j => {
     const r = j.report; if (!r) return;
@@ -239,7 +239,7 @@ function warranty(m, now) {
 const missingInfo = m => [!m.start && 'warranty start', !m.expiry && 'warranty end', !parseContacts(m.contact).length && 'contact number'].filter(Boolean);
 
 // ---------- Planning ----------
-const defaultSettings = () => ({ intervals: {}, areaMonth: {}, perDay: 8, visitsPerDay: 3, planStart: '', company: '', technicians: [], daysOff: [] });
+const defaultSettings = () => ({ intervals: {}, areaMonth: {}, perDay: 8, visitsPerDay: 3, planStart: '', company: '', technicians: [], daysOff: [], syncKey: '' });
 const intervalOf = (m, s) => +m.interval || +s.intervals[m.model] || modelInfo(m.model).interval;
 
 /* Give each area without a month (0-5 = Jan-Jun) the month that keeps the busiest month as light as possible. */
@@ -332,11 +332,38 @@ function mergeMachines(data, incoming) {
   });
   return { added, updated };
 }
-/* The part of the data that belongs in the shared database: machines and plan rules, no visits.
-   The rules give every device the same PM dates. */
+/* The part of the data that belongs in the shared database: machines, plan rules and saved visits.
+   The rules give every device the same PM dates. Planned (open) jobs are rebuilt on each device. */
+const visitJobs = data => data.jobs.filter(j => j.status === 'done' || j.status === 'skipped');
 function shared(data) {
   const { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff } = data.settings;
-  return { machines: data.machines, settings: { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff } };
+  return { machines: data.machines, settings: { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff }, visits: visitJobs(data), deletedVisits: data.tombstones || [], syncKey: data.settings.syncKey || '' };
+}
+/* Merge saved visits from another device (or the shared database) into this one, by job id.
+   The copy with the later savedAt wins. `deleted` lists visits undone/removed on the other device:
+   a tombstone older than the visit it names does nothing, and keeps an older copy from coming back.
+   Visits for machines this device does not have are ignored. Call plan() afterwards. */
+function mergeVisits(data, incoming = [], deleted = []) {
+  data.tombstones = data.tombstones || [];
+  const gone = new Map(data.tombstones.map(t => [t.id, t.at]));
+  (deleted || []).forEach(t => { if (t && t.id && (!gone.has(t.id) || t.at > gone.get(t.id))) gone.set(t.id, t.at); });
+  data.tombstones = [...gone].map(([id, at]) => ({ id, at }));
+  let added = 0, updated = 0, removed = 0, ignored = 0;
+  const known = new Set(data.machines.map(m => m.id));
+  const wins = (a, b) => !b || (a.savedAt || b.savedAt ? String(a.savedAt || '') >= String(b.savedAt || '') : JSON.stringify(a) !== JSON.stringify(b));
+  (incoming || []).forEach(j => {
+    const at = gone.get(j && j.id);
+    if (!j || !j.id || !known.has(j.machineId) || (at && (!j.savedAt || at > j.savedAt))) { ignored++; return; }
+    const i = data.jobs.findIndex(x => x.id === j.id);
+    if (i < 0) { data.jobs.push(JSON.parse(JSON.stringify(j))); added++; }
+    else if (wins(j, data.jobs[i])) { data.jobs[i] = JSON.parse(JSON.stringify(j)); updated++; }
+  });
+  for (const [id, at] of gone) {
+    const i = data.jobs.findIndex(x => x.id === id);
+    if (i >= 0 && (!data.jobs[i].savedAt || at >= data.jobs[i].savedAt)) { data.jobs.splice(i, 1); removed++; }
+  }
+  data.jobs.sort((a, b) => a.date.localeCompare(b.date));
+  return { added, updated, removed, ignored };
 }
 const DB_FIELDS = ['no', 'customer', 'region', 'location', 'site', 'area', 'model', 'serial', 'start', 'expiry', 'pageLimit', 'contact', 'interval', 'retired'];
 const sameRecord = (a, b) => DB_FIELDS.every(k => String(a[k] || '') === String(b[k] || ''));
@@ -348,16 +375,18 @@ function checkPending(data, content) {
 const nextNo = data => String(Math.max(0, ...data.machines.map(m => +m.no || 0)) + 1);
 /* Load the shared database. A device that already has machines keeps its own plan rules, dates, visits and pending records. */
 function useShared(data, content, now) {
+  if (content.syncKey) data.settings.syncKey = content.syncKey;
   if (!data.machines.length) Object.assign(data.settings, content.settings);
   checkPending(data, content);
   const res = mergeMachines(data, content.machines.filter(m => !data.pending[m.id]).map(m => ({ interval: '', retired: false, ...m })));
+  const synced = mergeVisits(data, content.visits || [], content.deletedVisits || []);
   plan(data, now, { keepOpen: true });
-  return res;
+  return { ...res, ...synced };
 }
-const emptyData = () => ({ version: 2, machines: [], jobs: [], drafts: {}, pending: {}, settings: defaultSettings() });
+const emptyData = () => ({ version: 2, machines: [], jobs: [], drafts: {}, pending: {}, tombstones: [], settings: defaultSettings() });
 
 const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, TASKS, TASK_RESULT, RESULTS, isDone, migrate, recordVisit, AREAS,
   stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, machinesFromSheets, warranty, missingInfo,
-  defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, shared, useShared, checkPending, nextNo, emptyData };
+  defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, shared, useShared, checkPending, nextNo, emptyData, visitJobs, mergeVisits };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PM = api;
 })(typeof window !== 'undefined' ? window : globalThis);

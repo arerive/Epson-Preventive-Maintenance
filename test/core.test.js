@@ -139,3 +139,45 @@ test('new and changed records stay on the device until the shared database has t
   assert.ok(d.jobs.some(j => j.machineId === 'NEW1'));
   P.checkPending(d, copy(P.shared(d))); assert.deepEqual(d.pending, {});
 });
+test('saved visits merge by id: newer wins, unknown machines and old copies are ignored', () => {
+  const d = make(), j = d.jobs.find(x => x.machineId === 'S002'); rec(d, { jobId: j.id }); j.savedAt = '2026-12-23T10:00:00.000Z';
+  const older = copy(j); older.report = { ...j.report, notes: 'old' }; older.savedAt = '2026-12-23T09:00:00.000Z';
+  assert.deepEqual(P.mergeVisits(d, [older]), { added: 0, updated: 0, removed: 0, ignored: 0 });
+  assert.equal(j.report.notes, undefined);
+  const newer = copy(j); newer.report = { ...j.report, notes: 'newer' }; newer.savedAt = '2026-12-23T11:00:00.000Z';
+  assert.deepEqual(P.mergeVisits(d, [newer, { ...newer, id: 'NOPE@x', machineId: 'NOPE' }]), { added: 0, updated: 1, removed: 0, ignored: 1 });
+  assert.equal(d.jobs.find(x => x.id === j.id).report.notes, 'newer');
+  // An old tombstone does nothing; a newer one removes the visit and keeps older copies from bringing it back.
+  assert.equal(P.mergeVisits(d, [], [{ id: j.id, at: '2026-12-23T09:30:00.000Z' }]).removed, 0);
+  assert.equal(P.mergeVisits(d, [], [{ id: j.id, at: '2026-12-24T00:00:00.000Z' }]).removed, 1);
+  assert.ok(!d.jobs.some(x => x.id === j.id));
+  assert.equal(P.mergeVisits(d, [newer]).added, 0);
+  P.plan(d, NOW, { keepOpen: true });
+  assert.equal(d.jobs.find(x => x.id === j.id).status, 'open');
+});
+test('the shared database carries saved visits, deletions and the sync key, but no planned visits', () => {
+  const d = make(), j = d.jobs.find(x => x.machineId === 'S002'); rec(d, { jobId: j.id }); j.savedAt = '2026-12-23T10:00:00.000Z';
+  d.tombstones = [{ id: 'gone@x', at: '2026-12-23T12:00:00.000Z' }]; d.settings.syncKey = 'test-sync-key';
+  const s = P.shared(d);
+  assert.deepEqual([s.syncKey, s.visits.map(v => v.id), s.deletedVisits], ['test-sync-key', [j.id], d.tombstones]);
+  assert.ok(s.visits.every(v => v.status === 'done' || v.status === 'skipped'));
+  const fresh = P.emptyData(); const r = P.useShared(fresh, copy(s), NOW);
+  assert.equal(r.added, 1); assert.equal(fresh.jobs.find(x => x.id === j.id).status, 'done');
+  assert.equal(fresh.settings.syncKey, 'test-sync-key');
+});
+test('a technician visits file opens for the super admin, and the session key opens a newer database', async () => {
+  const a = make(), j = a.jobs.find(x => x.machineId === 'S002'); rec(a, { jobId: j.id }); j.savedAt = '2026-12-23T10:00:00.000Z';
+  a.settings.syncKey = LOCK.newKey();
+  const box1 = copy(await LOCK.seal(P.shared(a), await makeTeam()));
+  const tech = await LOCK.open(box1, 'ali-long-password');
+  assert.equal(tech.content.syncKey, a.settings.syncKey); assert.equal(typeof tech.key, 'string');
+  const payload = await LOCK.enc(tech.content.syncKey, { jobs: P.visitJobs(a), deleted: [] });
+  const boss = await LOCK.open(box1, 'boss-long-password');
+  assert.deepEqual((await LOCK.dec(boss.content.syncKey, payload)).jobs.map(v => v.id), [j.id]);
+  const content2 = copy(boss.content); content2.machines[0].contact = 'Synced | 0120000000';
+  const box2 = copy(await LOCK.seal(content2, boss.team));
+  const synced = await LOCK.openKey(box2, tech.key);
+  assert.deepEqual([synced.me.id, synced.content.machines[0].contact], ['ali', 'Synced | 0120000000']);
+  const box3 = copy(await LOCK.seal(content2, { ...boss.team, users: boss.team.users.filter(u => u.id !== 'ali') }));
+  assert.equal(await LOCK.openKey(box3, tech.key), undefined);
+});
