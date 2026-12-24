@@ -34,21 +34,15 @@ Page access controls what the site shows. It is not strong protection against a 
 
 ### Sync between devices
 
-There is no server, so sync uses files in this repo. Visits can sync **automatically, directly between each device and the repo, with no super-admin handling**:
+There is no server, so sync uses files in this repo. The website does not store a GitHub token or upload changes automatically. **Sync now** checks for a newer shared database. To publish changes, the super admin downloads the locked database file with **Save to GitHub**, then uploads it to `data/database.json` and commits it in GitHub.
 
-1. **One-time token setup:** the super admin creates a fine-grained GitHub token for only this repository with **Contents: Read and write** (GitHub → Settings → Developer settings → Fine-grained tokens) and sends it once to each technician. Each person pastes it once in **Settings → Sync between devices → GitHub auto-sync token** on their device (it is stored locked with the database sync key). Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost.
-2. **Visits auto-sync:** every device merges its visits with the encrypted month files in `data/visits/` and writes back what changed — on sign-in, right after recording a visit, and with **Sync now**. Two devices writing at the same time retry against the fresh copy, so no visit is lost. The super admin's device does the same, so technician visits appear there without any upload by hand.
-3. **Machines, plan and users** still come from `data/database.json`, which only the super admin changes. With a token saved on the super admin's device, **Save to GitHub** uploads it directly; without one, use the download-and-upload fallback as before. Every device loads a newer database on open or with **Sync now** (no password re-entry).
-
-Without a token, the manual fallback still works: a technician taps **Send my visits to super admin** and sends the downloaded encrypted visits file; the super admin chooses **Import technician visits**, then **Save to GitHub**. Visits merge by machine and date (the newer copy wins, deletions included).
-
-All visit files are locked with a sync key kept inside the database, so only people who can open the database can read them. The first time with this version, the super admin must **Save to GitHub** once so the database contains a sync key.
+Technicians tap **Send my visits to super admin** and send the downloaded encrypted visits file. The super admin chooses **Import technician visits**, then downloads and uploads the updated database. Visits merge by machine and date (the newer copy wins, deletions included). The super admin must publish the database once before technicians can export visits, so it contains the shared sync key.
 
 Each password opens a personal key, which opens the data key (`src/lock.js`). The data key changes at every save, so a removed user cannot open later versions. Older versions in the Git history still open with the passwords of that time.
 
 To update it, either:
 
-- on the site, sign in as super admin, make the changes in **Settings**, then **Save to GitHub** — directly if a sync token is saved on that device (see above), otherwise download the locked file and upload it to `data/`, or
+- on the site, sign in as super admin, make the changes in **Settings**, then use **Save to GitHub** to download the locked file and upload it to `data/`, or
 - put the list in `private/machines.csv` and run `node save-database.mjs`. It needs the super admin password in `private/password.txt`.
 
 `private/` is git-ignored. Do not commit that folder, backups or exported Excel files: they hold customer names, phone numbers and serial numbers, and Epson printers can use the serial number as the default administrator password.

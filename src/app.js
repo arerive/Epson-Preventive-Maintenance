@@ -83,10 +83,10 @@ const back = (href, text) => `<a href="${href}">${e(text)}</a>`;
 
 // ---------- Locked database on GitHub ----------
 const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/arerive/Epson-Preventive-Maintenance/upload/main/data';   // branch that GitHub Pages serves
-const GH_REPO = 'arerive/Epson-Preventive-Maintenance', VISITS_DIR = 'data/visits', TOKEN_KEY = 'arifpm-gh-token';   // auto-sync storage in the repo (encrypted month files)
 const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
+try { localStorage.removeItem('arifpm-gh-token'); } catch { /* storage blocked */ }
 let box = window.PM_BOX || null, unlocked = false, fetching;
-let master, me, team, sessionKey = null, syncedState = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, this tab's user key for Sync now, and the last auto-synced visits. In-memory only.
+let master, me, team, sessionKey = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, and this tab's user key for Sync now. In-memory only.
 if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); if (box.format !== window.LOCK.FORMAT) box = null; } catch { /* no copy yet */ }
 async function fetchBox() {
   if (!/^http/.test(location.protocol)) return;
@@ -117,7 +117,6 @@ async function unlock(f) {
   if (!db) return err('That password is not correct.');
   await applyDb(db);
   unlocked = true; render(); $('#title').focus({ preventScroll: true });
-  maybeSyncVisits();
 }
 /* Merge the opened shared database into this device and remember who is signed in. */
 async function applyDb(db) {
@@ -129,7 +128,7 @@ async function applyDb(db) {
   } else { P.checkPending(data, content); save(); }
   ({ me, team } = db); master = content; if (team) await loadTeam();
 }
-/* Get the latest GitHub database and merge it, without asking for the password again, then auto-sync visits. */
+/* Get the latest GitHub database and merge it without asking for the password again. */
 async function syncNow() {
   if (!/^http/.test(location.protocol)) return toast('Sync needs the website version, not the offline file');
   toast('Checking for updates…');
@@ -140,132 +139,13 @@ async function syncNow() {
     if (!db) return toast('Your password was changed. Close and sign in again to sync');
     await applyDb(db);
   }
-  let note = '';
-  try { if (await syncVisits()) note = ' Visits synced too.'; else if (await ghToken() && !data.settings.syncKey) note = ' Visits auto-sync needs the super admin to Save to GitHub once.'; }
-  catch (err) { note = ' Visits auto-sync failed: ' + err.message; }
-  render(); toast('Synced with the shared database.' + note);
+  render(); toast('Synced with the shared database.');
 }
 
-/* ---------- Auto-sync of visits through the GitHub repo ---------- */
-const b64enc = s => { const u = new TextEncoder().encode(s); let bin = ''; for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(bin); };
-const b64dec = s => new TextDecoder().decode(Uint8Array.from(atob(String(s).replace(/\s/g, '')), c => c.charCodeAt(0)));
-const hasTokenRaw = () => { try { return !!localStorage.getItem(TOKEN_KEY); } catch { return false; } };
-/* The token is stored locked with the database sync key when there is one. */
-async function ghToken() {
-  let raw = null; try { raw = localStorage.getItem(TOKEN_KEY); } catch { return ''; }
-  if (!raw) return '';
-  try { const o = JSON.parse(raw); if (o && o.enc) return data.settings.syncKey ? await window.LOCK.dec(data.settings.syncKey, o.enc) : ''; } catch { /* a plain token, stored before any sync key */ }
-  return raw.trim();
-}
-async function storeToken(t) {
-  try {
-    if (data.settings.syncKey) localStorage.setItem(TOKEN_KEY, JSON.stringify({ enc: await window.LOCK.enc(data.settings.syncKey, t) }));
-    else localStorage.setItem(TOKEN_KEY, t);
-  } catch { try { localStorage.setItem(TOKEN_KEY, t); } catch { /* storage blocked */ } }
-}
-async function saveToken(f) {
-  const t = f.token.value.trim();
-  if (t.length < 10) return toast('Paste a valid GitHub token');
-  await storeToken(t); f.reset(); render(); toast('Sync token saved on this device'); maybeSyncVisits();
-}
-async function ghFetch(path, token, opts = {}) {
-  return fetch(`https://api.github.com/repos/${GH_REPO}/contents/${path}`, { ...opts, headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opts.headers || {}) } });
-}
-async function ghReadFile(path, token) {
-  const res = await ghFetch(path, token);
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`GitHub ${res.status}`);
-  const j = await res.json();
-  return { sha: j.sha, text: b64dec(j.content || '') };
-}
-async function ghWriteFile(path, text, message, token, sha) {
-  const body = { message, content: b64enc(text) };
-  if (sha) body.sha = sha;
-  const res = await ghFetch(path, token, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (res.ok) return;
-  const err = new Error(`GitHub upload failed (${res.status})`); err.status = res.status; throw err;
-}
-async function ghPublishFile(path, text, message, token) {
-  for (let a = 0; a < 3; a++) {
-    const cur = await ghReadFile(path, token);
-    try { await ghWriteFile(path, text, message, token, cur && cur.sha); return; }
-    catch (e) { if (e.status === 409 || e.status === 422) continue; throw e; }
-  }
-  throw new Error('GitHub keeps changing, try again');
-}
-const sameSet = (a, b, key, val) => a.length === b.length && b.every(x => { const y = a.find(z => key(z) === key(x)); return y && val(y) === val(x); });
-function rememberSynced(jobs, deleted = []) {
-  syncedState = { jobs: new Map(jobs.map(j => [j.id, JSON.stringify(j)])), deleted: new Map(deleted.map(t => [t.id, t.at])) };
-}
-let syncing = null, syncTimer = null;
-const visitsFile = payload => JSON.stringify({ format: 'epson-pm-visits-sync-1', updatedAt: new Date().toISOString(), payload });
-/* Merge this device's visits with the encrypted month files in the repo, then write back what changed.
-   Two devices writing at once just retry against the fresh copy, so no visit is lost. No super admin involved. */
-async function syncVisits() {
-  if (syncing) return syncing;
-  syncing = (async () => {
-    if (!/^http/.test(location.protocol) || !data.settings.syncKey) return false;
-    const token = await ghToken(); if (!token) return false;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const listRes = await ghFetch(VISITS_DIR, token);
-      let entries = [];
-      if (listRes.status === 200) { const j = await listRes.json(); entries = Array.isArray(j) ? j.filter(x => x.type === 'file' && /\.json$/.test(x.name)) : []; }
-      else if (listRes.status !== 404) throw new Error(`GitHub ${listRes.status}`);
-      const remote = new Map(); let remoteJobs = [], remoteDeleted = [];
-      for (const ent of entries) {
-        const f = await ghReadFile(`${VISITS_DIR}/${ent.name}`, token); if (!f) continue;
-        let p; try { p = await window.LOCK.dec(data.settings.syncKey, JSON.parse(f.text).payload); } catch { continue; }
-        const month = ent.name.replace(/\.json$/, '');
-        if (month === 'deleted') { remoteDeleted = p.deleted || []; remote.set(month, { sha: f.sha, deleted: remoteDeleted }); }
-        else { remote.set(month, { sha: f.sha, jobs: p.jobs || [] }); remoteJobs.push(...(p.jobs || [])); }
-      }
-      P.mergeVisits(data, remoteJobs, remoteDeleted);
-      P.plan(data, now, { keepOpen: true });
-      const local = new Map();
-      P.visitJobs(data).forEach(j => { const m = (j.doneOn || j.date || '').slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) { if (!local.has(m)) local.set(m, []); local.get(m).push(j); } });
-      let conflict = false;
-      for (const month of [...new Set([...remote.keys(), ...local.keys()])].filter(m => m !== 'deleted')) {
-        const r = remote.get(month), mine = local.get(month) || [];
-        if (r && sameSet(mine, r.jobs, j => j.id, j => JSON.stringify(j))) continue;
-        const payload = await window.LOCK.enc(data.settings.syncKey, { jobs: mine });
-        try { await ghWriteFile(`${VISITS_DIR}/${month}.json`, visitsFile(payload), `Sync PM visits ${month}`, token, r && r.sha); }
-        catch (e) { if (e.status === 409 || e.status === 422) { conflict = true; break; } throw e; }
-      }
-      if (conflict) continue;
-      const delRemote = remote.get('deleted');
-      if (!sameSet(data.tombstones || [], delRemote ? delRemote.deleted : [], t => t.id, t => t.at)) {
-        const payload = await window.LOCK.enc(data.settings.syncKey, { deleted: data.tombstones || [] });
-        try { await ghWriteFile(`${VISITS_DIR}/deleted.json`, visitsFile(payload), 'Sync PM deleted visits', token, delRemote && delRemote.sha); }
-        catch (e) { if (e.status === 409 || e.status === 422) continue; throw e; }
-      }
-      rememberSynced(P.visitJobs(data), data.tombstones || []);
-      data.lastVisitSync = new Date().toISOString(); save();
-      return true;
-    }
-    throw new Error('visits keep changing on GitHub, tap Sync now again');
-  })();
-  try { return await syncing; } finally { syncing = null; }
-}
-/* Run auto-sync in the background (after visiting recording, on open, after importing visits). Silent without a token. */
-function maybeSyncVisits() {
-  if (!/^http/.test(location.protocol)) return;
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => { syncVisits().then(ok => { if (ok) render(); }).catch(err => toast('Auto-sync failed: ' + err.message)); }, 800);
-}
 async function lockFile(f) {
   const b = f.querySelector('button'); b.disabled = true;
-  if (!data.settings.syncKey) { data.settings.syncKey = window.LOCK.newKey(); save(); }   // key that locks technician visit files and the sync token copy in this browser
+  if (!data.settings.syncKey) { data.settings.syncKey = window.LOCK.newKey(); save(); }   // key that locks technician visit files
   const content = P.shared(data), sealed = await window.LOCK.seal(content, team), text = JSON.stringify(sealed, null, 1) + '\n';
-  const token = await ghToken();
-  if (token && /^http/.test(location.protocol)) {
-    try {
-      await ghPublishFile(DB_FILE, text, 'Update PM database', token);
-      data.dbSaved = sealed.saved;
-      master = { ...content, team: { changed: team.changed, users: team.users.map(({ id, name, role, pages }) => ({ id, name, role, pages })) } };
-      P.checkPending(data, master); rememberSynced(P.visitJobs(data), data.tombstones || []); save();
-      b.disabled = false; render(); return toast('Database saved to GitHub directly. Devices will sync');
-    } catch (err) { toast('Direct save failed (' + err.message + '). Downloading the file instead'); }
-  }
   b.disabled = false;
   download('database.json', [text], 'application/json'); toast('Locked file downloaded. Now upload it to GitHub');
 }
@@ -452,7 +332,7 @@ function submit(f) {
   const j = P.recordVisit(data, { machineId: id, jobId: formJob, doneOn, report: { ...old, ...report }, stamp: Date.now() });
   j.savedAt = new Date().toISOString();
   if (!data.settings.technicians.includes(r.tech)) data.settings.technicians.push(r.tech);
-  save(); maybeSyncVisits(); toast(`Visit saved for ${m.customer}, ${m.model}`);
+  save(); toast(`Visit saved for ${m.customer}, ${m.model}`);
   go(wasEdit ? '#/job/' + encodeURIComponent(j.id) : '#/record'); scrollTo(0, 0);
 }
 
@@ -530,7 +410,7 @@ const cleanSerial = s => s.toUpperCase().replace(/\s/g, '');
 const touch = id => { data.pending[id] = data.pending[id] || 'edit'; };
 /* Remembers a deleted visit so the deletion travels with the next sync instead of the visit coming back. */
 const tombstone = id => { data.tombstones = [...(data.tombstones || []).filter(t => t.id !== id), { id, at: new Date().toISOString() }]; };
-/* Saved visits changed on this device that the shared database (or the last auto-sync) does not have yet. */
+/* Saved visits changed on this device that the shared database does not have yet. */
 function pendingVisits() {
   const masterJobs = new Map(((master && master.visits) || []).map(j => [j.id, j]));
   const baseJobs = syncedState ? syncedState.jobs : new Map([...masterJobs].map(([id, j]) => [id, JSON.stringify(j)])), ids = new Set();
@@ -576,16 +456,14 @@ function databaseCard() {
 function publishCard() {
   const n = Object.keys(data.pending).filter(mach).length, users = teamPending(), visits = pendingVisits(), any = n || users || visits;
   return `<form id="lock" class="card"><div class="card-head"><h2>Save to GitHub</h2>${any ? '<span class="pill warn">Changes waiting</span>' : '<span class="pill ok">Up to date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'record'), users && 'user changes', visits && plural(visits, 'saved visit')].filter(Boolean).join(' and ')} on this device only. Save to GitHub so every device gets them.` : 'Do this after you add or change records, users or visits.'}</p>
-    <div class="actions after"><button class="button${any ? '' : ' secondary'}">${hasTokenRaw() ? '1. Save to GitHub now' : '1. Download locked file'}</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub (fallback)</a></div><p class="help after">${hasTokenRaw() ? 'A sync token is saved on this device, so step 1 uploads <b>database.json</b> to GitHub directly — no manual upload needed. ' : ''}Without a token: on GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again or tap Sync now to check that it says Up to date.</p></form>`;
+    <div class="actions after"><button class="button${any ? '' : ' secondary'}">1. Download locked file</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub</a></div><p class="help after">On GitHub, drop in the downloaded file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again or tap Sync now to check that it says Up to date.</p></form>`;
 }
 function syncCard() {
-  const visits = pendingVisits(), hasTok = hasTokenRaw();
+  const visits = pendingVisits();
   return `<section class="card"><div class="card-head"><h2>Sync between devices</h2><span class="pill ${visits ? 'warn' : 'ok'}">${visits ? `${plural(visits, 'visit')} waiting` : 'Up to date'}</span></div>
-  <p class="muted">With a token saved below, visits sync automatically between this device and the GitHub repo — on open and right after recording. No super admin handling needed. Database last synced ${data.dbSaved ? savedDay(data.dbSaved) : '—'} · visits auto-sync ${data.lastVisitSync ? savedDay(data.lastVisitSync) : (hasTok ? 'pending' : 'not set up')}.</p>
+  <p class="muted">Visits are stored on this device until you send them to the super admin. Database last synced ${data.dbSaved ? savedDay(data.dbSaved) : '—'}.</p>
   <div class="actions after"><button type="button" class="button secondary" data-act="syncNow">Sync now</button><button type="button" class="button secondary" data-act="exportVisits">Send my visits to super admin</button>${isAdmin() ? '<button type="button" class="button secondary" data-act="importVisits">Import technician visits</button>' : ''}</div>
-  <form id="ghtoken"><div class="fields"><div class="field full"><label for="f_ghtoken">GitHub auto-sync token</label><input type="password" id="f_ghtoken" name="token" autocomplete="off" spellcheck="false" placeholder="${hasTok ? 'Token saved on this device — paste a new one to replace it' : 'Paste the token from the super admin'}"></div></div>
-  <div class="actions after"><button class="button secondary">Save token</button><button type="button" class="button secondary" data-act="clearToken">Remove token</button></div></form>
-  <p class="help after"><b>One-time setup (super admin):</b> on GitHub, open Settings → Developer settings → Fine-grained tokens → Generate token. Choose owner <b>arerive</b>, “Only select repositories” → <b>Epson-Preventive-Maintenance</b>, Repository permissions → <b>Contents: Read and write</b>. Send that token once to each technician (e.g. WhatsApp); each person pastes it here on their own device. Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost. Without a token, the manual Send/Import buttons above still work. The super admin with a token saved can also publish machines/users directly from Save to GitHub below.</p></section>`;
+  <p class="help after">After importing visits, use Save to GitHub and upload the downloaded database file so the shared copy includes them.</p></section>`;
 }
 function settings() {
   const s = data.settings, count = f => data.machines.filter(m => !m.retired && f(m)).length;
@@ -672,7 +550,6 @@ const act = {
   excel() { download(`PM schedule ${now}.xlsx`, window.XLSXWriter.workbook(excelSheets()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('Excel file downloaded'); },
   backup() { download(`Epson PM backup ${now}.json`, [JSON.stringify(data)], 'application/json'); toast('Backup downloaded'); },
   syncNow() { syncNow(); },
-  clearToken() { try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } render(); toast('Sync token removed from this device'); },
   async exportVisits() {
     const jobs = P.visitJobs(data), deleted = data.tombstones || [];
     if (!jobs.length && !deleted.length) return toast('No saved visits to send yet');
@@ -690,7 +567,7 @@ const act = {
     const jobs = Array.isArray(p.jobs) ? p.jobs : [], deleted = Array.isArray(p.deleted) ? p.deleted : [], unknown = jobs.filter(j => !mach(j.machineId)).length;
     if (!await ask('Import technician visits?', `<p>${plural(jobs.length, 'visit')} from ${e(f.from || 'a technician')}${f.exportedAt ? `, sent ${savedDay(f.exportedAt)}` : ''} will be merged into this device. Newer copies win.${unknown ? `<br>${plural(unknown, 'visit')} for machines not in this database will be skipped.` : ''}${deleted.length ? `<br>${plural(deleted.length, 'deleted visit')} will also be applied.` : ''}</p><p>After importing, use Save to GitHub so every device gets them.</p>`, 'Import visits')) return;
     const r = P.mergeVisits(data, jobs, deleted);
-    P.plan(data, now, { keepOpen: true }); P.checkPending(data, master); save(); maybeSyncVisits(); render();
+    P.plan(data, now, { keepOpen: true }); P.checkPending(data, master); save(); render();
     toast(`Visits synced: ${r.added} new, ${r.updated} updated, ${r.removed} removed`);
   }); },
   restore() { pickFile('.json,application/json', async file => {
@@ -719,10 +596,10 @@ const act = {
   pdfVisit(k) { const js = visits(data.jobs).find(x => x.key === k).jobs.filter(j => j.status !== 'skipped'); download(pdfName(js), [pdfBlob(js)], 'application/pdf'); toast('PDF downloaded'); },
   waVisit(k) { sharePdf(visits(data.jobs).find(x => x.key === k).jobs); },
   showAll() { showAll = true; $('#saved').outerHTML = savedCard(); },
-  unskip(k) { const j = job(k); j.status = 'open'; delete j.reason; tombstone(k); save(); maybeSyncVisits(); go('#/record/' + encodeURIComponent(k)); },
-  async undo(k) { if (!await ask('Undo this visit?', '<p>The report is deleted and the PM goes back to planned.</p>', 'Undo visit', { danger: true })) return; const j = job(k); j.status = 'open'; delete j.doneOn; delete j.report; delete j.savedAt; tombstone(k); save(); maybeSyncVisits(); go('#/record'); toast('Visit removed. The PM is planned again'); },
-  async remove(k) { if (!await ask('Delete this visit?', '<p>The report is deleted. Planned PM dates do not change.</p>', 'Delete visit', { danger: true })) return; tombstone(k); data.jobs = data.jobs.filter(j => j.id !== k); save(); maybeSyncVisits(); go('#/record'); toast('Visit deleted'); },
-  async skip(k) { const r = await ask('Skip this PM?', `<div class="fields">${field('Reason', 'reason', '', 'placeholder="Example: customer declined"', '', 'full')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim(), savedAt: new Date().toISOString() }); save(); maybeSyncVisits(); render(); },
+  unskip(k) { const j = job(k); j.status = 'open'; delete j.reason; tombstone(k); save(); go('#/record/' + encodeURIComponent(k)); },
+  async undo(k) { if (!await ask('Undo this visit?', '<p>The report is deleted and the PM goes back to planned.</p>', 'Undo visit', { danger: true })) return; const j = job(k); j.status = 'open'; delete j.doneOn; delete j.report; delete j.savedAt; tombstone(k); save(); go('#/record'); toast('Visit removed. The PM is planned again'); },
+  async remove(k) { if (!await ask('Delete this visit?', '<p>The report is deleted. Planned PM dates do not change.</p>', 'Delete visit', { danger: true })) return; tombstone(k); data.jobs = data.jobs.filter(j => j.id !== k); save(); go('#/record'); toast('Visit deleted'); },
+  async skip(k) { const r = await ask('Skip this PM?', `<div class="fields">${field('Reason', 'reason', '', 'placeholder="Example: customer declined"', '', 'full')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim(), savedAt: new Date().toISOString() }); save(); render(); },
   wf(k) { go('#/machines/' + k); },
   async dropNew(k) {
     const m = mach(k);
@@ -749,7 +626,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b && (isAdmin() || !ADMIN_ACTS.includes(b.dataset.act)) && (b.dataset.act !== 'excel' || can('machines'))) { ev.preventDefault(); act[b.dataset.act](b.dataset.k); } });
 document.addEventListener('submit', ev => {
   const f = ev.target; if (f.method === 'dialog') return; ev.preventDefault();
-  if (f.id === 'unlock') unlock(f); if (f.id === 'lock') lockFile(f); if (f.id === 'ghtoken') saveToken(f);
+  if (f.id === 'unlock') unlock(f); if (f.id === 'lock') lockFile(f);
   if (f.id === 'pm') submit(f); if (f.id === 'plan') savePlan(f);
   if (f.id === 'co') { data.settings.company = f.company.value.trim(); data.settings.technicians = f.technicians.value.split(',').map(x => x.trim()).filter(Boolean); save(); toast('Saved'); }
 });
