@@ -61,6 +61,8 @@ To update it, either:
 
 - A visit completes the nearest planned PM for that asset. If none is due soon, it is kept as an extra visit.
 - "Unable to complete" is saved as a visit, and the planned PM stays open.
+- Step 03 of Record visit is the customer signature: the customer signs on the device (optional) and gives their name. The signature is saved with the visit, printed on the form, included in the PDF report and synced like the rest of the visit.
+- On a saved visit (or a whole visit), **PDF** downloads the report form as a PDF file (`src/pdf.js`, no dependencies). **WhatsApp report** shares that PDF file to the customer: on a phone it opens the share sheet so the file can go straight to WhatsApp; on a computer it downloads the PDF and opens the customer's WhatsApp chat so the file can be attached there.
 
 ## Publishing
 
