@@ -85,7 +85,7 @@ const back = (href, text) => `<a href="${href}">${e(text)}</a>`;
 const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/arerive/Epson-Preventive-Maintenance/upload/main/data';   // branch that GitHub Pages serves
 const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
 let box = window.PM_BOX || null, unlocked = false, fetching;
-let master, me, team;   // the opened database, the signed-in user and (super admin only) all users with their keys. In memory only.
+let master, me, team, sessionKey = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, and this tab's user key for Sync now. In memory only.
 if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); if (box.format !== window.LOCK.FORMAT) box = null; } catch { /* no copy yet */ }
 async function fetchBox() {
   if (!/^http/.test(location.protocol)) return;
@@ -114,15 +114,33 @@ async function unlock(f) {
   const tryOpen = () => window.LOCK.open(box, f.pw.value).catch(() => null), was = box.saved; let db = await tryOpen();
   if (!db) { await (fetching = fetchBox()); if (box.saved !== was) db = await tryOpen(); }   // the page may have been open since before an update
   if (!db) return err('That password is not correct.');
+  await applyDb(db);
+  unlocked = true; render(); $('#title').focus({ preventScroll: true });
+}
+/* Merge the opened shared database into this device and remember who is signed in. */
+async function applyDb(db) {
   const content = db.content;
+  sessionKey = db.key || sessionKey;
   if (!data.machines.length || box.saved > (data.dbSaved || '')) {
-    P.useShared(data, content, now); data.dbSaved = box.saved; save(); toast(`${plural(content.machines.length, 'asset')} loaded from the database`);
+    const r = P.useShared(data, content, now); data.dbSaved = box.saved; save();
+    toast(r.added || r.updated || r.removed ? `${plural(content.machines.length, 'asset')} loaded from the database, visits synced` : `${plural(content.machines.length, 'asset')} loaded from the database`);
   } else { P.checkPending(data, content); save(); }
   ({ me, team } = db); master = content; if (team) await loadTeam();
-  unlocked = true; render(); $('#title').focus({ preventScroll: true });
+}
+/* Get the latest GitHub database and merge it, without asking for the password again. */
+async function syncNow() {
+  if (!/^http/.test(location.protocol)) return toast('Sync needs the website version, not the offline file');
+  toast('Checking for updates…');
+  const was = box && box.saved;
+  await fetchBox();
+  if (!box || box.saved === was || box.saved === data.dbSaved) return toast('Already up to date');
+  let db; try { db = await window.LOCK.openKey(box, sessionKey); } catch { db = undefined; }
+  if (!db) return toast('Your password was changed. Close and sign in again to sync');
+  await applyDb(db); render(); toast('Synced with the shared database');
 }
 async function lockFile(f) {
   const b = f.querySelector('button'); b.disabled = true;
+  if (!data.settings.syncKey) { data.settings.syncKey = window.LOCK.newKey(); save(); }   // key that locks technician visit files for the super admin
   const sealed = await window.LOCK.seal(P.shared(data), team); b.disabled = false;
   download('database.json', [JSON.stringify(sealed, null, 1) + '\n'], 'application/json'); toast('Locked file downloaded. Now upload it to GitHub');
 }
@@ -182,7 +200,7 @@ function dashboard() {
   const byModel = Object.entries(all.reduce((a, m) => (a[m.model] = (a[m.model] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]), most = byModel[0] ? byModel[0][1] : 1;
   const war = [['active', 'Active'], ['soon', 'Ending in 90 days'], ['expired', 'Expired'], ['unknown', 'No date']].map(([k, l]) => [k, l, all.filter(m => P.warranty(m, now).key === k).length]).filter(x => x[2]);
   hero('Dashboard', `${P.fmtDay(now)} · Signed in as ${e(me.name)}`);
-  return `<div class="bar"><div><strong>${plural(all.length, 'asset')} loaded</strong><small>Visits are stored in this browser.</small></div><div class="bar-actions"><button class="button secondary" data-act="excel">Export to Excel</button><a class="button" href="#/record">Record visit</a></div></div>
+  return `<div class="bar"><div><strong>${plural(all.length, 'asset')} loaded</strong><small>Synced with the shared database${data.dbSaved ? ` · ${savedDay(data.dbSaved)}` : ''}.</small></div><div class="bar-actions"><button class="button secondary" data-act="syncNow">Sync now</button><button class="button secondary" data-act="excel">Export to Excel</button><a class="button" href="#/record">Record visit</a></div></div>
   <section class="card progress"><div class="card-head"><h2>PM completed in ${y}</h2><span class="help">${pct}% of the year plan</span></div><b>${done}<em> / ${inYear.length}</em></b><div class="track" aria-hidden="true"><i style="width:${pct}%"></i></div></section>
   <div class="halves"><section class="card"><div class="card-head"><h2>Machines by model</h2><a class="small" href="#/machines/all">All machines</a></div><dl class="bars">${byModel.map(([m, n]) => `<div><dt>${e(m)}</dt><dd><i style="width:${(n / most * 100).toFixed(1)}%"></i></dd><dd>${n}</dd></div>`).join('')}</dl></section>
   <div class="stack"><section class="card"><div class="card-head"><h2>Warranty</h2></div><div class="split" aria-hidden="true">${war.map(([k, , n]) => `<i class="${k}" style="flex:${n}"></i>`).join('')}</div>${war.map(([k, l, n]) => `<a class="wrow" href="#/machines/${k}"><i class="${k}"></i><span>${l}</span><b>${n}</b></a>`).join('')}</section>
@@ -229,13 +247,13 @@ function record(arg) {
       <span class="pill ${n ? 'ok' : ''}">${edit ? 'Editing a saved visit' : n ? 'Workbook ready' : 'No workbook selected'}</span>
       <p class="err" role="alert" id="pmerr" hidden></p>
       <button class="button"${n ? '' : ' disabled'}>${edit ? 'Save changes' : 'Submit maintenance record'}</button>
-      <div class="note">Records are saved in this browser on this device only. Download a backup in Settings.</div></aside></form>
+      <div class="note">Saved in this browser. Use “Send my visits to super admin” below so the super admin receives them too.</div></aside></form>
   ${savedCard()}`;
 }
 const savedRow = j => { const m = mach(j.machineId); return recordRow('#/job/' + encodeURIComponent(j.id), `${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}`, `${P.fmtDate(j.doneOn)} · ${e(j.report.tech)} · ${P.RESULTS[j.report.result]}`, resultPill(j)); };
 function savedCard() {
   const js = saved(), list = showAll ? js : js.slice(0, 12);
-  return `<section class="card" id="saved"><div class="card-head"><h2>Saved visits</h2><span class="help">Stored in this browser</span></div>${list.length ? list.map(savedRow).join('') : '<div class="empty">No visits saved yet. Select an asset and record the service checklist.</div>'}${js.length > list.length ? `<div class="actions after"><button class="button secondary" data-act="showAll">Show all ${js.length} visits</button></div>` : ''}</section>`;
+  return `<section class="card" id="saved"><div class="card-head"><h2>Saved visits</h2><span class="help">Stored in this browser</span></div>${list.length ? list.map(savedRow).join('') : '<div class="empty">No visits saved yet. Select an asset and record the service checklist.</div>'}${js.length ? `<div class="actions after"><button class="button secondary" data-act="exportVisits">Send my visits to super admin</button></div>` : ''}${js.length > list.length ? `<div class="actions after"><button class="button secondary" data-act="showAll">Show all ${js.length} visits</button></div>` : ''}</section>`;
 }
 function assetSummary(m) {
   const next = nextOpen(m.id);
@@ -356,6 +374,15 @@ function machineView(id) {
 const cleanSerial = s => s.toUpperCase().replace(/\s/g, '');
 /* Marks a record as not on GitHub yet. */
 const touch = id => { data.pending[id] = data.pending[id] || 'edit'; };
+/* Remembers a deleted visit so the deletion travels with the next sync instead of the visit coming back. */
+const tombstone = id => { data.tombstones = [...(data.tombstones || []).filter(t => t.id !== id), { id, at: new Date().toISOString() }]; };
+/* Saved visits changed on this device that the shared database does not have yet. */
+function pendingVisits() {
+  const inDb = new Map(((master && master.visits) || []).map(j => [j.id, j])), ids = new Set();
+  P.visitJobs(data).forEach(j => { const r = inDb.get(j.id); if (!r || JSON.stringify(r) !== JSON.stringify(j)) ids.add(j.id); });
+  (data.tombstones || []).forEach(t => { const r = inDb.get(t.id); if (r && (!r.savedAt || t.at > r.savedAt)) ids.add(t.id); });
+  return ids.size;
+}
 async function machineDialog(m) {
   const isNew = !m; m = m || { customer: '', region: '', location: '', model: '', serial: '', start: '', expiry: '', contact: '' };
   const v = await ask(isNew ? 'Add new record' : 'Edit record', `${isNew ? `<p class="muted">Record No. ${P.nextNo(data)} in the database. PM dates are planned for you.</p>` : ''}<div class="fields">
@@ -388,16 +415,23 @@ function databaseCard() {
   </section>`;
 }
 function publishCard() {
-  const n = Object.keys(data.pending).filter(mach).length, users = teamPending(), any = n || users;
-  return `<form id="lock" class="card"><div class="card-head"><h2>Save to GitHub</h2>${any ? '<span class="pill warn">Changes waiting</span>' : '<span class="pill ok">Up to date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'record'), users && 'user changes'].filter(Boolean).join(' and ')} on this device only. Save to GitHub so every device gets them.` : 'Do this after you add or change records or users.'} Saved visits are not included.</p>
+  const n = Object.keys(data.pending).filter(mach).length, users = teamPending(), visits = pendingVisits(), any = n || users || visits;
+  return `<form id="lock" class="card"><div class="card-head"><h2>Save to GitHub</h2>${any ? '<span class="pill warn">Changes waiting</span>' : '<span class="pill ok">Up to date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'record'), users && 'user changes', visits && plural(visits, 'saved visit')].filter(Boolean).join(' and ')} on this device only. Save to GitHub so every device gets them.` : 'Do this after you add or change records, users or visits.'}</p>
     <div class="actions after"><button class="button${any ? '' : ' secondary'}">1. Download locked file</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub</a></div><p class="help after">On GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again to check that it says Up to date.</p></form>`;
+}
+function syncCard() {
+  const visits = pendingVisits();
+  return `<section class="card"><div class="card-head"><h2>Sync between devices</h2><span class="pill ${visits ? 'warn' : 'ok'}">${visits ? `${plural(visits, 'visit')} waiting` : 'Up to date'}</span></div>
+  <p class="muted">Machines, plan and (from the super admin) saved visits come from the shared database${data.dbSaved ? `, last synced ${savedDay(data.dbSaved)}` : ''}.</p>
+  <div class="actions after"><button type="button" class="button secondary" data-act="syncNow">Sync now</button><button type="button" class="button secondary" data-act="exportVisits">Send my visits to super admin</button>${isAdmin() ? '<button type="button" class="button secondary" data-act="importVisits">Import technician visits</button>' : ''}</div>
+  <p class="help after">Technician: record visits, tap <b>Send my visits</b>, then send the downloaded file to the super admin. Super admin: <b>Import technician visits</b>, then <b>Save to GitHub</b> below so every device gets them. Everyone then taps Sync now or reopens the site.</p></section>`;
 }
 function settings() {
   const s = data.settings, count = f => data.machines.filter(m => !m.retired && f(m)).length;
   const ms = [...new Set(data.machines.map(m => m.model))].sort(), months = P.MONTHS.slice(0, 6).map((m, i) => [i, `${m} and ${P.MONTHS[i + 6]}`]);
   hero('Settings', `Signed in as ${e(me.name)}`);
   return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}</div></div>
-  ${isAdmin() ? usersCard() + databaseCard() + publishCard() : ''}
+  ${isAdmin() ? usersCard() + databaseCard() + syncCard() + publishCard() : syncCard()}
   <section class="card"><h2 class="section-title">Printed forms</h2><form id="co"><div class="fields">${field('Company name', 'company', s.company)}${field('Technicians', 'technicians', s.technicians.join(', '), '', 'Separate names with commas.')}</div><div class="actions after"><button class="button">Save</button></div></form></section>
   ${isAdmin() && data.machines.length ? `<form id="plan" class="card"><div class="card-head"><h2>PM plan</h2><span class="help">Finished, overdue and hand-moved visits stay as they are.</span></div>
   <div class="scroll"><table class="cards"><thead><tr><th>Model</th><th>Machines</th><th>PM interval</th><th>Maintenance box code</th></tr></thead><tbody>${ms.map(m => `<tr><td><b>${e(m)}</b></td><td data-l="Machines">${count(x => x.model === m)}</td><td><select name="i_${e(m)}" aria-label="PM interval for ${e(m)}">${options([1, 2, 3, 4, 6, 12].map(n => [n, `Every ${plural(n, 'month')}`]), s.intervals[m] || P.modelInfo(m).interval)}</select></td><td data-l="Maintenance box">${e(P.modelInfo(m).box)}</td></tr>`).join('')}</tbody></table></div>
@@ -450,6 +484,27 @@ function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skippe
 const act = {
   excel() { download(`PM schedule ${now}.xlsx`, window.XLSXWriter.workbook(excelSheets()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('Excel file downloaded'); },
   backup() { download(`Epson PM backup ${now}.json`, [JSON.stringify(data)], 'application/json'); toast('Backup downloaded'); },
+  syncNow() { syncNow(); },
+  async exportVisits() {
+    const jobs = P.visitJobs(data), deleted = data.tombstones || [];
+    if (!jobs.length && !deleted.length) return toast('No saved visits to send yet');
+    if (!data.settings.syncKey) return toast('Ask the super admin to sign in and Save to GitHub once, then reopen this site and try again');
+    const payload = await window.LOCK.enc(data.settings.syncKey, { jobs, deleted });
+    download(`Epson PM visits ${now}.json`, [JSON.stringify({ format: 'epson-pm-visits-1', exportedAt: new Date().toISOString(), from: me ? me.name : '', payload }, null, 1)], 'application/json');
+    toast('Visits file downloaded. Send it to the super admin');
+  },
+  importVisits() { pickFile('.json,application/json', async file => {
+    let f; try { f = JSON.parse(await file.text()); } catch { /* handled below */ }
+    if (!f || f.format !== 'epson-pm-visits-1' || !f.payload) return toast('This is not a technician visits file');
+    if (!isAdmin()) return toast('Only the super admin can import technician visits');
+    if (!data.settings.syncKey) return toast('Tap Sync now first, then import again');
+    let p; try { p = await window.LOCK.dec(data.settings.syncKey, f.payload); } catch { return toast('Could not open this visits file. It may be from a different database version'); }
+    const jobs = Array.isArray(p.jobs) ? p.jobs : [], deleted = Array.isArray(p.deleted) ? p.deleted : [], unknown = jobs.filter(j => !mach(j.machineId)).length;
+    if (!await ask('Import technician visits?', `<p>${plural(jobs.length, 'visit')} from ${e(f.from || 'a technician')}${f.exportedAt ? `, sent ${savedDay(f.exportedAt)}` : ''} will be merged into this device. Newer copies win.${unknown ? `<br>${plural(unknown, 'visit')} for machines not in this database will be skipped.` : ''}${deleted.length ? `<br>${plural(deleted.length, 'deleted visit')} will also be applied.` : ''}</p><p>After importing, use Save to GitHub so every device gets them.</p>`, 'Import visits')) return;
+    const r = P.mergeVisits(data, jobs, deleted);
+    P.plan(data, now, { keepOpen: true }); P.checkPending(data, master); save(); render();
+    toast(`Visits synced: ${r.added} new, ${r.updated} updated, ${r.removed} removed`);
+  }); },
   restore() { pickFile('.json,application/json', async file => {
     let d; try { d = JSON.parse(await file.text()); } catch { /* handled below */ }
     if (!d || !Array.isArray(d.machines) || !Array.isArray(d.jobs) || !d.settings) return toast('This is not a backup file from this site');
@@ -473,8 +528,8 @@ const act = {
   printJob(k) { print([job(k)]); },
   showAll() { showAll = true; $('#saved').outerHTML = savedCard(); },
   unskip(k) { const j = job(k); j.status = 'open'; delete j.reason; save(); go('#/record/' + encodeURIComponent(k)); },
-  async undo(k) { if (!await ask('Undo this visit?', '<p>The report is deleted and the PM goes back to planned.</p>', 'Undo visit', { danger: true })) return; const j = job(k); j.status = 'open'; delete j.doneOn; delete j.report; delete j.savedAt; save(); go('#/record'); toast('Visit removed. The PM is planned again'); },
-  async remove(k) { if (!await ask('Delete this visit?', '<p>The report is deleted. Planned PM dates do not change.</p>', 'Delete visit', { danger: true })) return; data.jobs = data.jobs.filter(j => j.id !== k); save(); go('#/record'); toast('Visit deleted'); },
+  async undo(k) { if (!await ask('Undo this visit?', '<p>The report is deleted and the PM goes back to planned.</p>', 'Undo visit', { danger: true })) return; const j = job(k); j.status = 'open'; delete j.doneOn; delete j.report; delete j.savedAt; tombstone(k); save(); go('#/record'); toast('Visit removed. The PM is planned again'); },
+  async remove(k) { if (!await ask('Delete this visit?', '<p>The report is deleted. Planned PM dates do not change.</p>', 'Delete visit', { danger: true })) return; tombstone(k); data.jobs = data.jobs.filter(j => j.id !== k); save(); go('#/record'); toast('Visit deleted'); },
   async skip(k) { const r = await ask('Skip this PM?', `<div class="fields">${field('Reason', 'reason', '', 'placeholder="Example: customer declined"', '', 'full')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim() }); save(); render(); },
   wf(k) { go('#/machines/' + k); },
   async dropNew(k) {
@@ -493,7 +548,7 @@ const act = {
   async retire(k) { if (!await ask('Remove from schedule?', '<p>Future PM dates are deleted. Past reports are kept, and you can return the machine later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; touch(k); data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed from schedule'); },
   unretire(k) { mach(k).retired = false; touch(k); P.plan(data, now, { keepOpen: true }); save(); render(); toast('Returned to schedule'); },
 };
-const ADMIN_ACTS = ['import', 'addMachine', 'editMachine', 'retire', 'unretire', 'dropNew', 'addUser', 'editUser', 'dropUser', 'newPw'];
+const ADMIN_ACTS = ['import', 'importVisits', 'addMachine', 'editMachine', 'retire', 'unretire', 'dropNew', 'addUser', 'editUser', 'dropUser', 'newPw'];
 // Embedded file viewers resolve "#/..." against the parent page and go blank, so set the hash directly.
 document.addEventListener('click', ev => {
   const a = ev.target.closest('a[href^="#/"]');
