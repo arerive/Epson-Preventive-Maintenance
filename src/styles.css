@@ -120,6 +120,8 @@ dialog::backdrop { background: #0f2636a6; }
 dialog h2 { margin-bottom: 8px; } dialog .fields { margin-top: 14px; } dialog .err { margin-top: 12px; } dialog .actions { margin-top: 18px; justify-content: flex-end; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 11px 17px; border-radius: 8px; max-width: calc(100vw - 32px); visibility: hidden; z-index: 9; }
 #toast.on { visibility: visible; }
+.signbox { border: 1.5px dashed #9aabb6; border-radius: 8px; background: #fff; overflow: hidden; }
+.signbox canvas { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; }
 #print { display: none; }
 
 @media (pointer: coarse) { input, select, textarea, .check select { font-size: 16px; } .check input { width: 21px; height: 21px; } nav a { padding: 10px 11px; } .button { padding-block: 11px; } }
@@ -147,4 +149,5 @@ dialog h2 { margin-bottom: 8px; } dialog .fields { margin-top: 14px; } dialog .e
   .sheet .tick { width: 62pt; text-align: center; } .sheet .info td:nth-child(odd) { width: 19%; color: #455; } .sheet .info td:nth-child(even) { width: 31%; font-weight: 600; }
   .sheet .remarks { border: .5pt solid #9aabb6; min-height: 90pt; padding: 6pt 7pt; white-space: pre-wrap; }
   .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 28pt; margin-top: 52pt; break-inside: avoid; } .sign div { border-top: .75pt solid #000; padding-top: 4pt; }
+  .sign .signed { border-top: 0; } .sign .signed img { display: block; height: 40pt; max-width: 170pt; object-fit: contain; border-bottom: .75pt solid #000; padding-bottom: 2pt; margin-bottom: 4pt; }
 }

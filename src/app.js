@@ -210,15 +210,16 @@ function dashboard() {
 
 // ---------- Record visit ----------
 let formJob = '';   // planned PM or saved visit the form was opened for
-let showAll = false;
+let showAll = false, formSign = '';   // customer signature drawn on the pad, kept with the form until submit
 const TECHNICIANS = ['Arif', 'Domo', 'Syahmi', 'Hafizi', 'Azwan'];   // choices in the Record visit dropdown
-const blank = () => ({ tasks: {}, pages: '', minutes: '', result: '', parts: '', notes: '', tech: '', doneOn: now });
+const blank = () => ({ tasks: {}, pages: '', minutes: '', result: '', parts: '', notes: '', tech: '', rep: '', custSign: '', doneOn: now });
 const RESULT_PILL = { ok: ['ok', 'Completed'], follow: ['warn', 'Follow-up required'], unable: ['warn', 'Unable to complete'] };
 const resultPill = j => `<span class="pill ${RESULT_PILL[j.report.result][0]}">${RESULT_PILL[j.report.result][1]}</span>`;
 function record(arg) {
   const j = arg && job(arg), m = mach(j ? j.machineId : arg), n = data.machines.filter(x => !x.retired).length, edit = j && j.status === 'done';
   formJob = j && j.status !== 'skipped' ? j.id : '';
   const r = { ...blank(), ...(edit ? { ...j.report, doneOn: j.doneOn } : m && data.drafts[m.id]) };
+  formSign = r.custSign || '';
   const techs = [...TECHNICIANS];   // keep a previously saved technician visible if it is not in the list
   if (r.tech && !techs.includes(r.tech)) techs.push(r.tech);
   hero('Preventive maintenance', 'Record a service visit against an asset in the Epson equipment database.');
@@ -239,6 +240,11 @@ function record(arg) {
       <div class="field"><label for="f_result">Overall result *</label><select id="f_result" name="result">${options([['', 'Select result'], ...Object.entries(P.RESULTS)], r.result)}</select></div>
       ${field('Parts / consumables used', 'parts', r.parts, 'placeholder="Part, quantity or none"')}
       <div class="field full"><label for="f_notes">Findings and follow-up notes</label><textarea id="f_notes" name="notes" placeholder="Record faults found, recommendations or next steps">${e(r.notes)}</textarea></div>
+    </div>
+    <h2 class="section-title next"><span class="step">03</span> Customer signature</h2>
+    <div class="fields after">
+      ${field('Customer representative name', 'rep', r.rep || '', 'placeholder="Name of person who received the service"')}
+      <div class="field full"><label>Customer signature</label><div class="signbox"><canvas id="signpad" width="720" height="260" aria-label="Customer signature pad"></canvas></div><div class="help">Ask the customer to sign on this device. Optional — leave blank if the customer cannot sign.</div><div class="actions after"><button type="button" class="button secondary" id="signclear">Clear signature</button></div></div>
     </div></section>
     <aside class="card side"><h2 class="section-title">Visit summary</h2>
       <div class="stat"><span>Assets loaded</span><b>${n || '—'}</b></div>
@@ -262,9 +268,9 @@ function assetSummary(m) {
 function readForm(f) {
   const v = Object.fromEntries(new FormData(f)), tasks = {};
   P.TASKS.forEach(([k]) => { if (v['t_' + k]) tasks[k] = v['s_' + k]; });
-  return { tasks, pages: v.pages, minutes: v.minutes, result: v.result, parts: v.parts.trim(), notes: v.notes.trim(), tech: v.tech.trim(), doneOn: v.doneOn };
+  return { tasks, pages: v.pages, minutes: v.minutes, result: v.result, parts: v.parts.trim(), notes: v.notes.trim(), tech: v.tech.trim(), rep: (v.rep || '').trim(), custSign: formSign || '', doneOn: v.doneOn };
 }
-const hasWork = r => Object.keys(r.tasks).length || r.pages || r.minutes || r.result || r.parts || r.notes;
+const hasWork = r => Object.keys(r.tasks).length || r.pages || r.minutes || r.result || r.parts || r.notes || r.rep || r.custSign;
 const editing = () => formJob && job(formJob)?.status === 'done';
 /* Keep half-filled forms, one per asset, so closing the browser loses nothing. */
 function draft() {
@@ -273,6 +279,25 @@ function draft() {
   if (!id || editing()) return;
   if (hasWork(r)) data.drafts[id] = r; else delete data.drafts[id];
   save();
+}
+/* The pad exports a small JPEG on a white ground, so it stays light in the saved visit and prints/PDFs cleanly. */
+function captureSign() {
+  const cv = $('#signpad'); if (!cv) return formSign || '';
+  const t = document.createElement('canvas'); t.width = cv.width; t.height = cv.height;
+  const x = t.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, t.width, t.height); x.drawImage(cv, 0, 0);
+  return t.toDataURL('image/jpeg', 0.65);
+}
+function initSignpad() {
+  const cv = $('#signpad'); if (!cv || cv.dataset.ready) return; cv.dataset.ready = '1';
+  const ctx = cv.getContext('2d'); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.strokeStyle = '#17406b';
+  if (formSign) { const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0, cv.width, cv.height); img.src = formSign; }
+  let down = false, last = null;
+  const pos = ev => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height]; };
+  cv.addEventListener('pointerdown', ev => { ev.preventDefault(); down = true; last = pos(ev); try { cv.setPointerCapture(ev.pointerId); } catch { /* mouse only */ } ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(last[0] + 0.1, last[1] + 0.1); ctx.stroke(); });
+  cv.addEventListener('pointermove', ev => { if (!down) return; const p = pos(ev); ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); last = p; });
+  const end = () => { if (!down) return; down = false; formSign = captureSign(); draft(); };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  const clear = $('#signclear'); if (clear) clear.onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); formSign = ''; draft(); toast('Signature cleared'); };
 }
 let assetWas = '';
 function pickAsset(id) {
@@ -320,7 +345,7 @@ function visit(key) {
   const c = contacts(v.machines), open = v.jobs.filter(j => j.status === 'open'), off = P.dayOff(v.date, P.stateOf(v.region), data.settings.daysOff);
   hero(v.customer, `${v.machines.length === 1 ? back('#/machine/' + v.machines[0].id, v.machines[0].serial) : back('#/machines', 'Machines')} · ${e(v.site)} · ${P.fmtDay(v.date)}`);
   return `<div class="bar"><div><strong>${c.length ? c.map(x => `${e(x.name)} ${e(x.phone)}`).join(' / ') : 'No contact number'}</strong><small>${off ? `This date is not a working day: ${e(off)}.` : c.length ? 'Confirm the date with the customer before you go.' : 'Add it on the machine page.'}</small></div>
-    <div class="bar-actions">${c.map(x => `<a class="button secondary" href="tel:${x.phone}">Call ${e(x.name)}</a><a class="button secondary" target="_blank" rel="noopener" href="https://wa.me/6${x.phone}?text=${encodeURIComponent(`Hi ${x.name}, we would like to service the Epson printer${v.machines.length > 1 ? 's' : ''} at ${v.customer} (${v.site}) on ${P.fmtDay(v.date)}. Is this date OK for you?`)}">WhatsApp ${e(x.name)}</a>`).join('')}${open.length ? `<button class="button secondary" data-act="move" data-k="${e(key)}">Change date</button>` : ''}<button class="button secondary" data-act="printVisit" data-k="${e(key)}">Print forms</button></div></div>
+    <div class="bar-actions">${c.map(x => `<a class="button secondary" href="tel:${x.phone}">Call ${e(x.name)}</a><a class="button secondary" target="_blank" rel="noopener" href="https://wa.me/6${x.phone}?text=${encodeURIComponent(`Hi ${x.name}, we would like to service the Epson printer${v.machines.length > 1 ? 's' : ''} at ${v.customer} (${v.site}) on ${P.fmtDay(v.date)}. Is this date OK for you?`)}">WhatsApp ${e(x.name)}</a>`).join('')}${open.length ? `<button class="button secondary" data-act="move" data-k="${e(key)}">Change date</button>` : ''}<button class="button secondary" data-act="printVisit" data-k="${e(key)}">Print forms</button><button class="button secondary" data-act="pdfVisit" data-k="${e(key)}">PDF</button>${c.length && v.jobs.some(j => j.status === 'done') ? `<button class="button secondary" data-act="waVisit" data-k="${e(key)}">WhatsApp report</button>` : ''}</div></div>
   <section class="card"><div class="card-head"><h2>${plural(v.jobs.length, 'machine')}</h2>${visitPill(v)}</div><div class="scroll"><table class="cards"><thead><tr><th>Location</th><th>Model</th><th>Serial number</th><th>Warranty</th><th>PM</th><th></th></tr></thead><tbody>${v.jobs.map((j, i) => { const m = v.machines[i], id = e(encodeURIComponent(j.id)); return `<tr><td><b>${e(m.location)}</b></td><td>${e(m.model)}</td><td><a href="#/machine/${m.id}">${e(m.serial)}</a></td><td data-l="Warranty">${warrantyPill(m)}</td><td data-l="PM">${jobPill(j)}</td><td><div class="actions">${j.status === 'open' ? `<button class="button danger" data-act="skip" data-k="${e(j.id)}" aria-label="Skip PM for ${e(m.model)}, ${e(m.location)}">Skip</button><a class="button" href="#/record/${id}">${started(j) ? 'Continue' : 'Record visit'}</a>` : `<a class="button secondary" href="#/job/${id}">View</a>`}</div></td></tr>`; }).join('')}</tbody></table></div></section>`;
 }
 function jobPill(j) {
@@ -337,7 +362,7 @@ function jobView(id) {
   if (j.status === 'open') return record(id);
   const r = j.report || {}, k = e(id), skipped = j.status === 'skipped';
   hero(`${m.customer}, ${m.model}`, `${back('#/record', 'Record visit')} · ${back('#/machine/' + m.id, m.serial)} · ${e(m.location)}`);
-  return `<div class="bar"><div><strong>${skipped ? `Skipped PM, ${P.fmtDate(j.date)}` : P.RESULTS[r.result]}</strong><small>${skipped ? e(j.reason) || 'No reason given' : `${P.fmtDate(j.doneOn)} by ${e(r.tech)}`}</small></div><div class="bar-actions">${skipped ? `<button class="button secondary" data-act="unskip" data-k="${k}">Plan again</button>` : `<button class="button secondary" data-act="printJob" data-k="${k}">Print report</button><a class="button secondary" href="#/record/${e(encodeURIComponent(id))}">Edit</a>${j.extra ? `<button class="button danger" data-act="remove" data-k="${k}">Delete</button>` : `<button class="button danger" data-act="undo" data-k="${k}">Undo</button>`}`}</div></div>
+  return `<div class="bar"><div><strong>${skipped ? `Skipped PM, ${P.fmtDate(j.date)}` : P.RESULTS[r.result]}</strong><small>${skipped ? e(j.reason) || 'No reason given' : `${P.fmtDate(j.doneOn)} by ${e(r.tech)}`}</small></div><div class="bar-actions">${skipped ? `<button class="button secondary" data-act="unskip" data-k="${k}">Plan again</button>` : `<button class="button secondary" data-act="printJob" data-k="${k}">Print report</button><button class="button secondary" data-act="pdfJob" data-k="${k}">PDF</button>${P.parseContacts(m.contact)[0] ? `<button class="button secondary" data-act="waPdf" data-k="${k}">WhatsApp report</button>` : ''}<a class="button secondary" href="#/record/${e(encodeURIComponent(id))}">Edit</a>${j.extra ? `<button class="button danger" data-act="remove" data-k="${k}">Delete</button>` : `<button class="button danger" data-act="undo" data-k="${k}">Undo</button>`}`}</div></div>
   ${skipped ? '' : `<section class="card"><h2 class="section-title">Visit details</h2>${facts([['Page counter', num(r.pages)], ['Time on site', r.minutes ? plural(+r.minutes, 'minute') : ''], ['Parts used', e(r.parts)], r.colour && ['Colour pages', num(r.colour)], r.rep && ['Customer representative', e(r.rep)], ['Notes', e(r.notes), true]], 'three')}</section>
   <section class="card"><h2 class="section-title">Maintenance checklist</h2>${P.TASKS.map(([t, l]) => `<div class="record"><strong>${l}</strong><span class="pill ${{ done: 'ok', issue: 'warn' }[r.tasks[t]] || ''}">${P.TASK_RESULT[r.tasks[t]] || 'Not marked'}</span></div>`).join('')}</section>`}`;
 }
@@ -476,9 +501,35 @@ function sheet(j) {
   <h2>Maintenance checklist</h2><table><tr><th>Task</th>${Object.values(P.TASK_RESULT).map(t => `<th class="tick">${t}</th>`).join('')}</tr>${P.TASKS.map(([k, t]) => `<tr><td>${t}</td>${Object.keys(P.TASK_RESULT).map(o => `<td class="tick">${r.tasks[k] === o ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
   <h2>Overall result</h2><p>${Object.entries(P.RESULTS).map(([k, t]) => `${r.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
   <h2>Parts / consumables used</h2><div>${e(r.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(r.notes)}</div>
-  <div class="sign"><div>Technician: ${e(r.tech)}<br>Date:</div><div>Customer: ${e(r.rep)}<br>Date and company stamp:</div></div></div>`;
+  <div class="sign"><div>Technician: ${e(r.tech)}<br>Date:</div><div class="${r.custSign ? 'signed' : ''}">${r.custSign ? `<img class="custsign" src="${e(r.custSign)}" alt="Customer signature">` : ''}<span>Customer: ${e(r.rep)}<br>Date and company stamp:</span></div></div></div>`;
 }
 function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skipped').map(sheet).join(''); window.print(); }
+
+/* ---------- PDF report and WhatsApp ---------- */
+function sheetData(j) {
+  const m = mach(j.machineId), r = j.report || {}, c = P.parseContacts(m.contact)[0];
+  return { title: 'Preventive maintenance report', subtitle: `${m.customer} · ${m.model} · ${m.serial}`,
+    rows: [['Location', `${m.location}${m.location !== m.region ? ', ' + m.region : ''}`], ['Contact', c ? `${c.name} ${c.phone}` : ''], ['Warranty until', P.fmtDate(m.expiry)],
+      ['Completed', P.fmtDate(j.doneOn)], ['Page counter', r.pages ? num(r.pages) : ''], ['Time on site', r.minutes ? plural(+r.minutes, 'minute') : ''],
+      ['Parts / consumables used', r.parts || ''], ['Technician', r.tech || ''], ['Overall result', P.RESULTS[r.result] || '']],
+    checklist: P.TASKS.map(([k, t]) => [t, r.tasks ? P.TASK_RESULT[r.tasks[k]] || 'Not marked' : 'Not marked']),
+    notes: r.notes || j.reason || '', tech: r.tech || '', rep: r.rep || '', sign: r.custSign || '' };
+}
+const pdfBlob = js => new Blob([window.PMPDF.build(js.map(sheetData))], { type: 'application/pdf' });
+function pdfName(js) { const m = mach(js[0].machineId), r = js[0].report || {}; return `Epson PM report ${m.serial} ${r.doneOn || js[0].date}.pdf`; }
+async function sharePdf(js) {
+  js = js.filter(j => j.status !== 'skipped'); if (!js.length) return toast('No completed visit to send');
+  const m = mach(js[0].machineId), r = js[0].report || {}, c = P.parseContacts(m.contact)[0];
+  const blob = pdfBlob(js), name = pdfName(js);
+  const text = `Hi ${c ? c.name + ' ' : ''}, here is the preventive maintenance report${js.length > 1 ? ` (${js.length} machines)` : ''} for ${m.model} (${m.serial}) at ${m.customer}. Completed ${P.fmtDate(r.doneOn || js[0].date)} by ${r.tech || 'our technician'}. Overall result: ${P.RESULTS[r.result] || ''}. Thank you.`;
+  try {
+    const file = new File([blob], name, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Epson PM report', text }); return; }
+  } catch (err) { if (err.name === 'AbortError') return; }
+  download(name, [blob], 'application/pdf');
+  if (c) window.open(`https://wa.me/6${c.phone}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+  toast('PDF downloaded — attach it in the WhatsApp chat');
+}
 
 // ---------- Actions ----------
 const act = {
@@ -526,6 +577,10 @@ const act = {
   },
   printVisit(k) { print(visits(data.jobs).find(x => x.key === k).jobs); },
   printJob(k) { print([job(k)]); },
+  pdfJob(k) { const j = job(k); download(pdfName([j]), [pdfBlob([j])], 'application/pdf'); toast('PDF downloaded'); },
+  waPdf(k) { sharePdf([job(k)]); },
+  pdfVisit(k) { const js = visits(data.jobs).find(x => x.key === k).jobs.filter(j => j.status !== 'skipped'); download(pdfName(js), [pdfBlob(js)], 'application/pdf'); toast('PDF downloaded'); },
+  waVisit(k) { sharePdf(visits(data.jobs).find(x => x.key === k).jobs); },
   showAll() { showAll = true; $('#saved').outerHTML = savedCard(); },
   unskip(k) { const j = job(k); j.status = 'open'; delete j.reason; save(); go('#/record/' + encodeURIComponent(k)); },
   async undo(k) { if (!await ask('Undo this visit?', '<p>The report is deleted and the PM goes back to planned.</p>', 'Undo visit', { danger: true })) return; const j = job(k); j.status = 'open'; delete j.doneOn; delete j.report; delete j.savedAt; tombstone(k); save(); go('#/record'); toast('Visit removed. The PM is planned again'); },
@@ -586,6 +641,7 @@ function render() {
   document.querySelectorAll('nav a').forEach(a => { a.hidden = !can(page(a.getAttribute('href'))); });
   document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === '#/' + (TAB[name] || name) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   document.title = name === 'dashboard' ? 'Epson Preventive Maintenance' : $('#title').textContent + ' - Epson Preventive Maintenance';
+  initSignpad();
   assetWas = $('#asset')?.value || ''; if ($('#pm')) return;
   formJob = '';
 }
