@@ -193,13 +193,16 @@ function dashboard() {
 // ---------- Record visit ----------
 let formJob = '';   // planned PM or saved visit the form was opened for
 let showAll = false;
-const blank = () => ({ tasks: {}, pages: '', minutes: '', result: '', parts: '', notes: '', tech: data.settings.technicians.length === 1 ? data.settings.technicians[0] : '', doneOn: now });
+const TECHNICIANS = ['Arif', 'Domo', 'Syahmi', 'Hafizi', 'Azwan'];   // choices in the Record visit dropdown
+const blank = () => ({ tasks: {}, pages: '', minutes: '', result: '', parts: '', notes: '', tech: '', doneOn: now });
 const RESULT_PILL = { ok: ['ok', 'Completed'], follow: ['warn', 'Follow-up required'], unable: ['warn', 'Unable to complete'] };
 const resultPill = j => `<span class="pill ${RESULT_PILL[j.report.result][0]}">${RESULT_PILL[j.report.result][1]}</span>`;
 function record(arg) {
   const j = arg && job(arg), m = mach(j ? j.machineId : arg), n = data.machines.filter(x => !x.retired).length, edit = j && j.status === 'done';
   formJob = j && j.status !== 'skipped' ? j.id : '';
   const r = { ...blank(), ...(edit ? { ...j.report, doneOn: j.doneOn } : m && data.drafts[m.id]) };
+  const techs = [...TECHNICIANS];   // keep a previously saved technician visible if it is not in the list
+  if (r.tech && !techs.includes(r.tech)) techs.push(r.tech);
   hero('Preventive maintenance', 'Record a service visit against an asset in the Epson equipment database.');
   return `<div class="bar"><div><strong>${n ? `${plural(n, 'asset')} loaded` : 'Connect the asset database'}</strong><small>${n ? 'Stored in this browser. Nothing is uploaded.' : 'Choose Database Epson.xlsx. It is read in this browser and is not uploaded.'}</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}<button class="button secondary" data-act="excel"${n ? '' : ' disabled'}>Export to Excel</button></div></div>
   <form id="pm" class="grid" novalidate><section class="card">
@@ -207,10 +210,10 @@ function record(arg) {
     <div class="fields">
       <div class="field full"><label for="asset">Find asset by customer, location, model or serial number *</label><select id="asset" name="asset"${n && !edit ? '' : ' disabled'}>${n ? options([['', 'Search and select an asset'], ...data.machines.filter(x => !x.retired || x === m).map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '') : '<option value="">Choose workbook first</option>'}</select><div class="help">Select a matching asset to fill its database details.</div></div>
       ${field('Maintenance date *', 'doneOn', r.doneOn, `type="date" max="${now}"`)}
-      ${field('Technician *', 'tech', r.tech, 'autocomplete="name" placeholder="Technician name" list="techs"')}
+      <div class="field"><label for="f_tech">Technician *</label><select id="f_tech" name="tech">${options([['', 'Select technician'], ...techs], r.tech)}</select></div>
       ${field('Page counter / meter', 'pages', r.pages, 'type="number" min="0" inputmode="numeric" placeholder="Current reading"')}
       ${field('Time on site (minutes)', 'minutes', r.minutes, 'type="number" min="0" inputmode="numeric" placeholder="e.g. 45"')}
-    </div><datalist id="techs">${options(data.settings.technicians)}</datalist>
+    </div>
     <div id="summary">${m ? assetSummary(m) : ''}</div>
     <h2 class="section-title next"><span class="step">02</span> Maintenance checklist</h2>
     <div class="checklist">${P.TASKS.map(([k, t]) => `<div class="check" data-k="${k}"><label><input type="checkbox" name="t_${k}"${r.tasks[k] ? ' checked' : ''}><span>${t}</span></label><select name="s_${k}" aria-label="Result: ${t}">${options(Object.entries(P.TASK_RESULT), r.tasks[k] || 'done')}</select></div>`).join('')}</div>
@@ -266,7 +269,7 @@ function pickAsset(id) {
 function submit(f) {
   const r = readForm(f), id = f.asset.value || (editing() ? job(formJob).machineId : ''), m = mach(id), miss = r.result === 'unable' ? [] : P.TASKS.map(t => t[0]).filter(k => !r.tasks[k]);
   const prev = m && jobsOf(id).filter(j => j.status === 'done' && j.id !== formJob && j.report.pages && j.doneOn <= r.doneOn).sort((a, b) => b.doneOn.localeCompare(a.doneOn))[0];
-  const [msg, el] = !m ? ['Select an asset first.', 'asset'] : !r.doneOn || r.doneOn > now ? ['Enter the maintenance date. It cannot be in the future.', 'doneOn'] : !r.tech ? ['Enter the technician name.', 'tech']
+  const [msg, el] = !m ? ['Select an asset first.', 'asset'] : !r.doneOn || r.doneOn > now ? ['Enter the maintenance date. It cannot be in the future.', 'doneOn'] : !r.tech ? ['Select the technician.', 'tech']
     : r.pages && prev && +r.pages < +prev.report.pages ? [`The page counter was ${num(prev.report.pages)} on ${P.fmtDate(prev.doneOn)}. It cannot be lower now.`, 'pages']
     : !r.result ? ['Select the overall result.', 'result'] : miss.length ? [`Tick the ${plural(miss.length, 'task')} marked in red. Use N/A if a task does not apply.`, 't_' + miss[0]]
     : !r.notes && (r.result !== 'ok' || Object.values(r.tasks).includes('issue')) ? ['Describe the issue in Findings and follow-up notes.', 'notes'] : [];
