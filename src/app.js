@@ -592,30 +592,17 @@ function syncCard() {
   <div class="actions after"><button class="button secondary">Save token</button><button type="button" class="button secondary" data-act="clearToken">Remove token</button></div></form>
   <p class="help after">${isAdmin() ? `<b>One-time setup:</b> on GitHub, open Settings → Developer settings → Fine-grained tokens → Generate token. Choose owner <b>arerive</b>, “Only select repositories” → <b>Epson-Preventive-Maintenance</b>, Repository permissions → <b>Contents: Read and write</b>. Send that token once to each technician (e.g. WhatsApp); each person pastes it in this box on their own device. Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost. Without a token, the manual <b>Send my visits</b> / <b>Import technician visits</b> buttons above still work as fallback. With a token saved on this device, <b>Save to GitHub</b> below also publishes machines/users directly.` : `<b>Token:</b> paste the token your super admin sent you and tap <b>Save token</b> — once only. After that, your visits sync automatically and you do not need to send files. Keep the token private and do not share it with anyone. Changed phone? Paste it again on the new phone, or ask the super admin for a fresh one. Without a token, <b>Send my visits to super admin</b> above still works as the manual fallback.`}</p></section>`;
 }
+function printersCard() {
+  const list = [...data.machines].sort((a, b) => (a.customer + a.model + a.serial).localeCompare(b.customer + b.model + b.serial));
+  return `<section class="card"><div class="card-head"><h2>Existing printers</h2><span class="help">${plural(list.length, 'record')}</span></div>
+  <p class="muted">Edit an existing printer's details — customer, location, model, contact, warranty dates and PM interval. The serial number cannot be changed.</p>
+  <div style="max-height:360px;overflow-y:auto">${list.map(m => `<div class="record"><span><strong>${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</strong><small>${m.no ? `No. ${m.no}, ` : ''}${e([m.region, m.location].filter(Boolean).join(' · '))}${m.retired ? ' · retired' : ''}</small></span><button type="button" class="button secondary" data-act="editMachine" data-k="${e(m.id)}">Edit</button></div>`).join('') || '<div class="empty">No printers yet.</div>'}</div></section>`;
+}
 function settings() {
-  const s = data.settings, count = f => data.machines.filter(m => !m.retired && f(m)).length;
-  const ms = [...new Set(data.machines.map(m => m.model))].sort(), months = P.MONTHS.slice(0, 6).map((m, i) => [i, `${m} and ${P.MONTHS[i + 6]}`]);
   hero('Settings', `Signed in as ${e(me.name)}`);
   if (!isAdmin()) return syncCard();   // technicians: add the sync token and sync only — no backup, printed forms or plan settings
   return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}</div></div>
-  ${isAdmin() ? usersCard() + databaseCard() + syncCard() + publishCard() : syncCard()}
-  <section class="card"><h2 class="section-title">Printed forms</h2><form id="co"><div class="fields">${field('Company name', 'company', s.company)}${field('Technicians', 'technicians', s.technicians.join(', '), '', 'Separate names with commas.')}</div><div class="actions after"><button class="button">Save</button></div></form></section>
-  ${isAdmin() && data.machines.length ? `<form id="plan" class="card"><div class="card-head"><h2>PM plan</h2><span class="help">Finished, overdue and hand-moved visits stay as they are.</span></div>
-  <div class="scroll"><table class="cards"><thead><tr><th>Model</th><th>Machines</th><th>PM interval</th><th>Maintenance box code</th></tr></thead><tbody>${ms.map(m => `<tr><td><b>${e(m)}</b></td><td data-l="Machines">${count(x => x.model === m)}</td><td><select name="i_${e(m)}" aria-label="PM interval for ${e(m)}">${options([1, 2, 3, 4, 6, 12].map(n => [n, `Every ${plural(n, 'month')}`]), s.intervals[m] || P.modelInfo(m).interval)}</select></td><td data-l="Maintenance box">${e(P.modelInfo(m).box)}</td></tr>`).join('')}</tbody></table></div>
-  <p class="help after">Six-month machines are visited in the two months below. Three-month machines in the same area are also visited in between.</p><br>
-  <div class="scroll"><table class="cards"><thead><tr><th>Area</th><th>Machines</th><th>Months</th></tr></thead><tbody>${areaNames().map(a => `<tr><td><b>${e(a)}</b></td><td data-l="Machines">${count(x => x.area === a)}</td><td><select name="a_${e(a)}" aria-label="Months for ${e(a)}">${options(months, s.areaMonth[a])}</select></td></tr>`).join('')}</tbody></table></div>
-  <div class="fields after">${field('Most machines in one day', 'perDay', s.perDay, 'type="number" min="1" max="50"')}${field('Most customers in one day', 'visitsPerDay', s.visitsPerDay, 'type="number" min="1" max="20"')}
-  <div class="field full"><label for="f_off">Extra days off</label><textarea id="f_off" name="daysOff" placeholder="2027-02-05">${e(s.daysOff.join('\n'))}</textarea><div class="help">One date per line, year-month-day. Weekends and 2027 public holidays are already skipped.</div></div></div>
-  <p class="err after" role="alert" id="planerr"></p><div class="actions after"><button class="button">Save and rebuild future dates</button></div></form>` : ''}`;
-}
-async function savePlan(f) {
-  const v = Object.fromEntries(new FormData(f)), s = data.settings, days = v.daysOff.split(/[\s,]+/).filter(Boolean), bad = days.find(d => !/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d)) || new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) !== d);
-  if (bad) { $('#planerr').textContent = `"${bad}" is not a date. Write it like 2027-02-05.`; return; }
-  if (!(+v.perDay >= 1) || !(+v.visitsPerDay >= 1)) { $('#planerr').textContent = 'Daily limits must be 1 or more.'; return; }
-  const intervals = {}, areaMonth = {}; for (const k in v) { if (k.startsWith('i_')) intervals[k.slice(2)] = +v[k]; if (k.startsWith('a_')) areaMonth[k.slice(2)] = +v[k]; }
-  if (!await ask('Rebuild future dates?', '<p>Visits already confirmed with customers may move, unless you changed their date by hand.</p>', 'Rebuild dates')) return;
-  Object.assign(s, { intervals, areaMonth, daysOff: days, perDay: Math.floor(+v.perDay), visitsPerDay: Math.floor(+v.visitsPerDay) });
-  P.plan(data, now); save(); render(); toast('Future dates rebuilt');
+  ${usersCard() + databaseCard() + printersCard() + syncCard() + publishCard()}`;
 }
 function pickFile(accept, cb) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = async () => { if (i.files[0]) cb(i.files[0]); }; i.click(); }
 
@@ -768,8 +755,7 @@ document.addEventListener('click', ev => { const b = ev.target.closest('[data-ac
 document.addEventListener('submit', ev => {
   const f = ev.target; if (f.method === 'dialog') return; ev.preventDefault();
   if (f.id === 'unlock') unlock(f); if (f.id === 'lock') lockFile(f); if (f.id === 'ghtoken') saveToken(f);
-  if (f.id === 'pm') submit(f); if (f.id === 'plan') savePlan(f);
-  if (f.id === 'co') { data.settings.company = f.company.value.trim(); data.settings.technicians = f.technicians.value.split(',').map(x => x.trim()).filter(Boolean); save(); toast('Saved'); }
+  if (f.id === 'pm') submit(f);
 });
 document.addEventListener('input', ev => {
   if (ev.target.dataset.in === 'show') ev.target.closest('form').querySelector('.field input').type = ev.target.checked ? 'text' : 'password';
