@@ -84,6 +84,7 @@ const back = (href, text) => `<a href="${href}">${e(text)}</a>`;
 // ---------- Locked database on GitHub ----------
 const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/arerive/Epson-Preventive-Maintenance/upload/main/data';   // branch that GitHub Pages serves
 const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
+try { localStorage.removeItem('arifpm-gh-token'); } catch { /* storage blocked */ }   // token auto-sync was removed; wipe any token saved during its trial
 let box = window.PM_BOX || null, unlocked = false, fetching;
 let master, me, team, sessionKey = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, and this tab's user key for Sync now. In memory only.
 if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); if (box.format !== window.LOCK.FORMAT) box = null; } catch { /* no copy yet */ }
