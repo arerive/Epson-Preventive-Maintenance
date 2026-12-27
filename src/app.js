@@ -589,6 +589,14 @@ function publishCard() {
   return `<form id="lock" class="card"><div class="card-head"><h2>Save to GitHub</h2>${any ? '<span class="pill warn">Changes waiting</span>' : '<span class="pill ok">Up to date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'record'), users && 'user changes', visits && plural(visits, 'saved visit')].filter(Boolean).join(' and ')} on this device only. Save to GitHub so every device gets them.` : 'Do this after you add or change records, users or visits.'}</p>
     <div class="actions after"><button class="button${any ? '' : ' secondary'}">${hasTokenRaw() ? '1. Save to GitHub now' : '1. Download locked file'}</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub (fallback)</a></div><p class="help after">${hasTokenRaw() ? 'A sync token is saved on this device, so step 1 uploads <b>database.json</b> to GitHub directly — no manual upload needed. ' : ''}Without a token: on GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again or tap Sync now to check that it says Up to date.</p></form>`;
 }
+function logoCard() {
+  const logo = data.settings.logo || '';
+  return `<section class="card"><div class="card-head"><h2>Report logo</h2>${logo ? '<span class="pill ok">Set</span>' : '<span class="pill warn">Not set</span>'}</div>
+  <p class="muted">Shown at the top of generated PDF reports (and printed forms) on every device. JPG or PNG; the image is resized and saved in the shared database.</p>
+  ${logo ? `<div class="after"><img src="${e(logo)}" alt="Report logo" style="max-height:64px;width:auto"></div>` : ''}
+  <div class="actions after"><button type="button" class="button secondary" data-act="logo">Choose logo image</button>${logo ? '<button type="button" class="button danger" data-act="clearLogo">Remove logo</button>' : ''}</div>
+  <p class="help after">After choosing or removing a logo, tap <b>Save to GitHub</b> below (or Sync now with a token) so technicians' devices receive it too.</p></section>`;
+}
 function syncCard() {
   const visits = pendingVisits(), hasTok = hasTokenRaw();
   return `<section class="card"><div class="card-head"><h2>Sync between devices</h2><span class="pill ${visits ? 'warn' : 'ok'}">${visits ? `${plural(visits, 'visit')} waiting` : 'Up to date'}</span></div>
@@ -623,7 +631,7 @@ function settings() {
   hero('Settings', `Signed in as ${e(me.name)}`);
   if (!isAdmin()) return syncCard();   // technicians: add the sync token and sync only — no backup, printed forms or plan settings
   return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}</div></div>
-  ${usersCard() + databaseCard() + printersCard() + syncCard() + publishCard()}`;
+  ${usersCard() + databaseCard() + printersCard() + logoCard() + syncCard() + publishCard()}`;
 }
 function pickFile(accept, cb) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = async () => { if (i.files[0]) cb(i.files[0]); }; i.click(); }
 
@@ -646,7 +654,7 @@ function excelSheets() {
 function sheet(j) {
   const m = mach(j.machineId), r = j.status === 'done' ? j.report : { tasks: {} }, c = P.parseContacts(m.contact)[0], co = data.settings.company;
   const row = (a, b, x, y) => `<tr><td>${a}</td><td>${e(b)}</td><td>${x}</td><td>${e(y)}</td></tr>`;
-  return `<div class="sheet"><header><div><h1>Preventive maintenance report</h1>${co ? `<div>${e(co)}</div>` : ''}</div><div>Date: <b>${P.fmtDate(j.doneOn || j.date)}</b></div></header>
+  return `<div class="sheet"><header><div>${data.settings.logo ? `<img class="rptlogo" src="${e(data.settings.logo)}" alt="">` : ''}<h1>Preventive maintenance report</h1>${co ? `<div>${e(co)}</div>` : ''}</div><div>Date: <b>${P.fmtDate(j.doneOn || j.date)}</b></div></header>
   <table class="info">${row('Customer', m.customer, 'Model', m.model)}${row('Location', m.location + (m.location !== m.region ? ', ' + m.region : ''), 'Serial number', m.serial)}${row('Contact', c ? `${c.name} ${c.phone}` : '', 'Warranty expiry', P.fmtDate(m.expiry))}${row('Page counter', num(r.pages), 'Technician', r.tech || '')}</table>
   <h2>Maintenance checklist</h2><table><tr><th>Task</th>${Object.values(P.TASK_RESULT).map(t => `<th class="tick">${t}</th>`).join('')}</tr>${P.TASKS.map(([k, t]) => `<tr><td>${t}</td>${Object.keys(P.TASK_RESULT).map(o => `<td class="tick">${r.tasks[k] === o ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
   <h2>Overall result</h2><p>${Object.entries(P.RESULTS).map(([k, t]) => `${r.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
@@ -658,7 +666,7 @@ function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skippe
 /* ---------- PDF report and WhatsApp ---------- */
 function sheetData(j) {
   const m = mach(j.machineId), r = j.report || {}, c = P.parseContacts(m.contact)[0];
-  return { title: 'Preventive maintenance report', subtitle: `${m.customer} · ${m.model} · ${m.serial}`,
+  return { title: 'Preventive maintenance report', subtitle: `${m.customer} · ${m.model} · ${m.serial}`, logo: data.settings.logo || '',
     rows: [['Location', `${m.location}${m.location !== m.region ? ', ' + m.region : ''}`], ['Contact', c ? `${c.name} ${c.phone}` : ''], ['Warranty until', P.fmtDate(m.expiry)],
       ['Completed', P.fmtDate(j.doneOn)], ['Page counter', r.pages ? num(r.pages) : ''],
       ['Parts / consumables used', r.parts || ''], ['Technician', r.tech || ''], ['Overall result', P.RESULTS[r.result] || '']],
@@ -707,6 +715,16 @@ const act = {
     }
   },
   clearToken() { try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } render(); toast('Sync token removed from this device'); },
+  logo() { pickFile('image/*', async file => { try {
+    const url = URL.createObjectURL(file), img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    const scale = Math.min(1, 800 / (img.naturalWidth || 800)), cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(img.naturalWidth * scale)); cv.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const cx = cv.getContext('2d'); cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(url);
+    data.settings.logo = cv.toDataURL('image/jpeg', .82); save(); render(); toast('Logo saved. Tap Save to GitHub so every device gets it');
+  } catch { toast('Could not use that image. Try a JPG or PNG file'); } }); },
+  clearLogo() { data.settings.logo = ''; save(); render(); toast('Logo removed. Tap Save to GitHub so every device updates'); },
   importVisits() { pickFile('.json,application/json', async file => {
     let f; try { f = JSON.parse(await file.text()); } catch { /* handled below */ }
     if (!f || f.format !== 'epson-pm-visits-1' || !f.payload) return toast('This is not a technician visits file');
@@ -766,7 +784,7 @@ const act = {
   async retire(k) { if (!await ask('Remove from schedule?', '<p>Future PM dates are deleted. Past reports are kept, and you can return the machine later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; touch(k); data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed from schedule'); },
   unretire(k) { mach(k).retired = false; touch(k); P.plan(data, now, { keepOpen: true }); save(); render(); toast('Returned to schedule'); },
 };
-const ADMIN_ACTS = ['import', 'importVisits', 'addMachine', 'editMachine', 'retire', 'unretire', 'dropNew', 'addUser', 'editUser', 'dropUser', 'newPw'];
+const ADMIN_ACTS = ['import', 'importVisits', 'addMachine', 'editMachine', 'retire', 'unretire', 'dropNew', 'addUser', 'editUser', 'dropUser', 'newPw', 'logo', 'clearLogo'];
 // Embedded file viewers resolve "#/..." against the parent page and go blank, so set the hash directly.
 document.addEventListener('click', ev => {
   const a = ev.target.closest('a[href^="#/"]');

@@ -145,6 +145,7 @@ dialog h2 { margin-bottom: 8px; } dialog .fields { margin-top: 14px; } dialog .e
   #print { display: block; font-size: 11pt; line-height: 1.35; }
   .sheet { break-after: page; } .sheet:last-child { break-after: auto; }
   .sheet header { display: flex; justify-content: space-between; align-items: end; border-bottom: 1.5pt solid #174f78; padding-bottom: 7pt; margin-bottom: 10pt; }
+  .rptlogo { height: 44pt; width: auto; display: block; margin-bottom: 6pt; }
   .sheet h1 { font-size: 19pt; } .sheet h2 { font-size: 12.5pt; margin: 14pt 0 5pt; }
   .sheet table { font-size: 10.5pt; } .sheet td, .sheet th { padding: 5pt 7pt; border: .5pt solid #9aabb6 !important; background: none; color: #000; }
   .sheet .tick { width: 62pt; text-align: center; } .sheet .info td:nth-child(odd) { width: 19%; color: #455; } .sheet .info td:nth-child(even) { width: 31%; font-weight: 600; }

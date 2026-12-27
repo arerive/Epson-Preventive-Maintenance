@@ -255,7 +255,7 @@ function warranty(m, now) {
 const missingInfo = m => [!m.start && 'warranty start', !m.expiry && 'warranty end', !parseContacts(m.contact).length && 'contact number'].filter(Boolean);
 
 // ---------- Planning ----------
-const defaultSettings = () => ({ intervals: {}, areaMonth: {}, perDay: 8, visitsPerDay: 3, planStart: '', company: '', technicians: [], daysOff: [], syncKey: '' });
+const defaultSettings = () => ({ intervals: {}, areaMonth: {}, perDay: 8, visitsPerDay: 3, planStart: '', company: '', technicians: [], daysOff: [], logo: '', syncKey: '' });
 const intervalOf = (m, s) => +m.interval || +s.intervals[m.model] || modelInfo(m.model).interval;
 
 /* Give each area without a month (0-5 = Jan-Jun) the month that keeps the busiest month as light as possible. */
@@ -352,8 +352,8 @@ function mergeMachines(data, incoming) {
    The rules give every device the same PM dates. Planned (open) jobs are rebuilt on each device. */
 const visitJobs = data => data.jobs.filter(j => j.status === 'done' || j.status === 'skipped');
 function shared(data) {
-  const { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff } = data.settings;
-  return { machines: data.machines, settings: { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff }, visits: visitJobs(data), deletedVisits: data.tombstones || [], syncKey: data.settings.syncKey || '' };
+  const { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff, logo } = data.settings;
+  return { machines: data.machines, settings: { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff, logo: logo || '' }, visits: visitJobs(data), deletedVisits: data.tombstones || [], syncKey: data.settings.syncKey || '' };
 }
 /* Merge saved visits from another device (or the shared database) into this one, by job id.
    The copy with the later savedAt wins. `deleted` lists visits undone/removed on the other device:
@@ -392,6 +392,7 @@ const nextNo = data => String(Math.max(0, ...data.machines.map(m => +m.no || 0))
 /* Load the shared database. A device that already has machines keeps its own plan rules, dates, visits and pending records. */
 function useShared(data, content, now) {
   if (content.syncKey) data.settings.syncKey = content.syncKey;
+  if (content.settings && content.settings.logo !== undefined) data.settings.logo = content.settings.logo;
   if (!data.machines.length) Object.assign(data.settings, content.settings);
   checkPending(data, content);
   const res = mergeMachines(data, content.machines.filter(m => !data.pending[m.id]).map(m => ({ interval: '', retired: false, ...m })));
