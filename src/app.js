@@ -557,7 +557,7 @@ async function machineDialog(m) {
     ${field('Serial number *', 'serial', m.serial, isNew ? 'autocapitalize="characters" spellcheck="false"' : 'readonly')}
     ${field('Contact name and number', 'contact', m.contact, 'placeholder="Name | 0123456789"')}
     ${field('Warranty start', 'start', m.start, 'type="date"')}${field('Warranty end', 'expiry', m.expiry, 'type="date"')}
-    ${field('Area', 'area', '', `placeholder="${isNew ? 'Leave blank to auto-fill from Region/Location' : 'Leave blank to keep current area'}"`)}
+    ${field('Area', 'area', '')}
 </div>`, isNew ? 'Add record' : 'Save', {
     check: v => !v.customer.trim() || !v.model.trim() || !v.serial.trim() ? 'Customer, model and serial number are required.' : isNew && !/^[A-Z0-9-]+$/.test(cleanSerial(v.serial)) ? 'Use only letters, numbers and dashes in the serial number.' : isNew && mach(cleanSerial(v.serial)) ? `This serial number is already in the database (${mach(cleanSerial(v.serial)).customer}).` : v.start && v.expiry && v.expiry < v.start ? 'Warranty end is before warranty start.' : '' });
   if (!v) return;
