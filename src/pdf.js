@@ -188,9 +188,9 @@ function layout(pages) {
     line(M, lineY, M + 210, lineY, 0.8);
     line(rightX, lineY, W - M, lineY, 0.8);
     textAt(wrap(`Technician: ${pg.tech || ''}`, 40)[0], M, lineY - 16, 10, false);
-    textAt('Date:', M, lineY - 30, 10, false);
+    textAt(`Date:${pg.dateText ? ' ' + pg.dateText : ''}`, M, lineY - 30, 10, false);
     textAt(wrap(`Customer: ${pg.rep || ''}`, 40)[0], rightX, lineY - 16, 10, false);
-    textAt('Date and company stamp:', rightX, lineY - 30, 10, false);
+    textAt(`Date:${pg.dateText ? ' ' + pg.dateText : ''}`, rightX, lineY - 30, 10, false);
     y = lineY - 36;
   });
   return physical;

@@ -71,13 +71,15 @@ test('follows the printed template: info table, tick checklist, result, parts an
   const p = page({ parts: 'Toner cartridge' }), s = text(PDF.build([p])), ops = PDF.layout([p])[0].ops;
   for (const t of ['(Customer)', '(Model)', '(Serial number)', '(Warranty expiry)', '(Page counter)', '(Technician)', '(27 Dec 2026)',
     '(TASK)', '(DONE)', '(N/A)', '(ISSUE FOUND)', '(Clean the printer)', '(Parts / consumables used)', '(Toner cartridge)',
-    '(Findings and follow-up notes)', '(Date and company stamp:)'])
+    '(Findings and follow-up notes)', '(Date: 27 Dec 2026)'])
     assert.ok(s.includes(t), `template text ${t}`);
   const rects = ops.filter(o => o.k === 'r');
   assert.ok(rects.length >= 12, `bordered table cells and findings box drawn (${rects.length} rects)`);   // 4 info rows + checklist header + 3 rows + 3 checkboxes + findings box
   const ticks = ops.filter(o => o.k === 'l' && o.wdt === 1.15);
   assert.equal(ticks.length, 8, 'a tick (2 strokes) per marked task plus the selected result');   // 3 tasks + 1 result
   assert.equal(PDF.layout([p]).length, 1, 'a typical report fits on one A4 page');
+  assert.ok(!s.toLowerCase().includes('company stamp'), 'no company stamp text');
+  assert.equal((s.match(/\(Date: 27 Dec 2026\)/g) || []).length, 2, 'both signature dates auto-filled');
 });
 test('legacy page data (rows and Done / Issue found text) still builds', () => {
   const pdf = PDF.build([{ title: 'Preventive maintenance report', subtitle: 'Kedai A (WF-C579R) S001',
