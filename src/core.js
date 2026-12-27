@@ -50,7 +50,6 @@ const TASKS = [
   ['firmware', 'Update printer firmware'],
   ['operation', 'Confirm device operation and report faults'],
   ['feedback', 'Get feedback from end user (EU)'],
-  ['so', 'Record SO with pages of test print'],
   ['cssticker', 'Check CS sticker info'],
 ];
 const TASK_RESULT = { done: 'Done', na: 'N/A', issue: 'Issue found' };

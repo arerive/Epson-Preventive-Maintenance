@@ -183,9 +183,9 @@ test('a technician visits file opens for the super admin, and the session key op
 });
 test('checklist has the job-list items that were not already covered, without duplicates', () => {
   const keys = P.TASKS.map(t => t[0]), labels = P.TASKS.map(t => t[1]);
-  assert.equal(P.TASKS.length, 13);
+  assert.equal(P.TASKS.length, 12);
   assert.equal(new Set(keys).size, keys.length); assert.equal(new Set(labels).size, labels.length);
-  ['exterior', 'paper', 'quality', 'supplies', 'headclean', 'alignment', 'noises', 'firmware', 'feedback', 'so', 'cssticker']
+  ['exterior', 'paper', 'quality', 'supplies', 'headclean', 'alignment', 'noises', 'firmware', 'feedback', 'cssticker']
     .forEach(k => assert.ok(keys.includes(k), k));
   assert.ok(P.TASKS.find(t => t[0] === 'exterior')[1].includes('ADF'), 'exterior label covers the fuller cleaning scope');
 });
