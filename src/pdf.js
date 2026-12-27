@@ -1,7 +1,14 @@
 /* Minimal PDF writer for the maintenance report form. No dependencies, so it also runs in the offline build.
+   The layout follows the printed report template exactly (see sheet()/reportView() in app.js):
+   logo + title/date header, two-column info table, tick-box checklist (Done / N/A / Issue found),
+   overall result checkboxes, parts used, findings box, then signature lines.
    Input is one page-data object per machine visit:
-   { title, subtitle, rows: [[label, value]], checklist: [[task, result]], notes, tech, techSign, rep, sign }
-   where sign/techSign/logo are JPEG data URLs (customer/technician signature, report logo) or empty. Output is a Uint8Array PDF (A4). */
+   { title, company, dateText, logo, info: [[label, value, label, value], ...],
+     checklist: [[task, 'done'|'na'|'issue'|'']], checklistCols: ['Done', 'N/A', 'Issue found'],
+     resultOptions: [[key, label], ...], result, parts, notes, tech, techSign, rep, sign }
+   where sign/techSign/logo are JPEG data URLs (customer/technician signature, report logo) or empty.
+   Legacy { subtitle, rows: [[label, value]], checklist: [[task, 'Done'|'Issue found']] } is still accepted.
+   Output is a Uint8Array PDF (A4). */
 (function (root) {
 'use strict';
 const W = 595, H = 842, M = 48, TOP = H - M, BOTTOM = M;   // A4 in points, margins
@@ -36,6 +43,9 @@ function jpegSize(u) {
 /* Turns the visit pages into physical PDF pages of draw commands, flowing to a new page when full. */
 function layout(pages) {
   const physical = [];
+  const totalW = W - 2 * M;
+  const grid = [0.55, 0.65, 0.72];        // table borders, like the printed form (#9aabb6)
+  const headerCol = [0.09, 0.31, 0.47];   // header rule (#174f78)
   (pages || []).forEach(pg => {
     let page = null, y = TOP;
     const newPage = () => { page = { ops: [], imgs: {} }; physical.push(page); y = TOP; };
@@ -43,52 +53,155 @@ function layout(pages) {
     const ensure = h => { if (y - h < BOTTOM) newPage(); };
     const text = (s, x, size = 10, bold = false) => { ensure(size + 6); y -= size + 4; page.ops.push({ k: 't', s: String(s), x, y, size, bold }); };
     const blank = gap => { ensure(gap); y -= gap; };
-    const rule = () => { ensure(14); y -= 6; page.ops.push({ k: 'l', x1: M, y1: y, x2: W - M, y2: y }); y -= 10; };
+    const textAt = (s, x, yy, size = 9.5, bold = false) => { if (String(s ?? '').trim()) page.ops.push({ k: 't', s: String(s), x: Math.round(x), y: Math.round(yy), size, bold: !!bold }); };
+    const line = (x1, y1, x2, y2, wdt = 0.6, c) => page.ops.push({ k: 'l', x1: Math.round(x1), y1: Math.round(y1), x2: Math.round(x2), y2: Math.round(y2), wdt, c });
+    const rect = (x, yy, w, h, wdt = 0.6, c) => page.ops.push({ k: 'r', x: Math.round(x), y: Math.round(yy), w: Math.round(w), h: Math.round(h), wdt, c });
+    const tick = (cx, cy, s = 1) => { line(cx - 5 * s, cy + 0.5 * s, cx - 1.5 * s, cy - 3.5 * s, 1.15); line(cx - 1.5 * s, cy - 3.5 * s, cx + 5 * s, cy + 4.5 * s, 1.15); };
+    const estW = (s, size, bold) => String(s).length * size * (bold ? 0.58 : 0.54);
+    const charsFor = (w, size, bold) => Math.max(4, Math.floor(w / (size * (bold ? 0.58 : 0.54))));
+    const heading = s => { blank(6); text(s, M, 12.5, true); blank(1); };
+    /* Header: logo top-left, title with the date on the same line, company underneath, ruled. */
     const logoImg = jpegBytes(pg.logo), logoSize = logoImg && jpegSize(logoImg);
     if (logoSize) {
-      const scale = Math.min(160 / logoSize.w, 56 / logoSize.h, 1), lw = Math.max(1, Math.round(logoSize.w * scale)), lh = Math.max(1, Math.round(logoSize.h * scale));
+      const scale = Math.min(44 / logoSize.h, 220 / logoSize.w);
+      const lw = Math.max(1, Math.round(logoSize.w * scale)), lh = Math.max(1, Math.round(logoSize.h * scale));
       ensure(lh + 10); y -= lh + 6;
       page.imgs[3] = logoImg; (page.imgDims = page.imgDims || {})[3] = logoSize;
-      page.ops.push({ k: 'i', ref: 3, x: W - M - lw, y, w: lw, h: lh });
-      blank(4);
+      page.ops.push({ k: 'i', ref: 3, x: M, y: Math.round(y), w: lw, h: lh });
+      blank(2);
     }
-    text(pg.title || 'Preventive maintenance report', M, 16, true);
-    if (pg.subtitle) text(pg.subtitle, M, 11, true);
-    rule();
-    (pg.rows || []).filter(([, v]) => String(v ?? '').trim()).forEach(([label, value]) => {
-      ensure(16); const top = y;
-      page.ops.push({ k: 't', s: String(label), x: M, y: top - 11, size: 10, bold: true });
-      const lines = wrap(value, 66);
-      y = top; lines.forEach((ln, i) => { if (i) y -= 14; else y -= 11; page.ops.push({ k: 't', s: ln, x: 192, y, size: 10, bold: false }); });
-      y -= 5;
-    });
-    if ((pg.checklist || []).length) {
-      blank(8); text('Maintenance checklist', M, 12, true); blank(2);
-      pg.checklist.forEach(([task, result]) => {
-        ensure(15); y -= 14;
-        page.ops.push({ k: 't', s: wrap(task, 74)[0], x: M, y, size: 10, bold: false });
-        page.ops.push({ k: 't', s: String(result || ''), x: 438, y, size: 10, bold: true });
+    ensure(30); y -= 23;
+    const titleY = y;
+    textAt(pg.title || 'Preventive maintenance report', M, titleY, 19, true);
+    if (pg.dateText || pg.date) {
+      const label = 'Date: ', dateStr = String(pg.dateText || pg.date);
+      const xR = W - M - estW(label, 10, false) - estW(dateStr, 10, true);
+      textAt(label, xR, titleY, 10, false);
+      textAt(dateStr, xR + estW(label, 10, false), titleY, 10, true);
+    }
+    if (pg.company) { y -= 15; textAt(pg.company, M, y, 10, false); }
+    ensure(16); y -= 4; line(M, y, W - M, y, 1.5, headerCol); y -= 10;
+    /* Info table: label/value pairs in two columns, empty cells still drawn. */
+    let infoRows = pg.info;
+    if (!infoRows || !infoRows.length) {   // legacy rows: [[label, value], ...] chunked two per row
+      infoRows = [];
+      (pg.rows || []).forEach((r, i) => { if (i % 2 === 0) infoRows.push([r[0], r[1], '', '']); else infoRows[infoRows.length - 1][2] = r[0], infoRows[infoRows.length - 1][3] = r[1]; });
+    }
+    if (infoRows.length) {
+      const colWs = [Math.round(totalW * 0.19), Math.round(totalW * 0.31), Math.round(totalW * 0.19)];
+      colWs.push(totalW - colWs.reduce((a, b) => a + b, 0));
+      const bounds = [M]; colWs.forEach(w => bounds.push(bounds[bounds.length - 1] + w));
+      infoRows.forEach(row => {
+        const cells = [row[0] || '', row[1] || '', row[2] || '', row[3] || ''];
+        const wrapped = cells.map((cell, i) => wrap(cell, charsFor(colWs[i] - 14, 9.5, i % 2 === 1)));
+        const rowH = Math.max(21, Math.max(...wrapped.map(w => w.length)) * 13 + 9);
+        ensure(rowH + 1);
+        const top = y, bottom = y - rowH;
+        rect(M, bottom, totalW, rowH, 0.6, grid);
+        bounds.slice(1, -1).forEach(x => line(x, bottom, x, top, 0.6, grid));
+        cells.forEach((cell, i) => wrapped[i].forEach((ln, li) => textAt(ln, bounds[i] + 7, top - 14 - li * 13, 9.5, i % 2 === 1)));
+        y = bottom;
       });
     }
-    blank(6); text('Findings and follow-up notes', M, 11, true); blank(2);
-    wrap(pg.notes, 92).forEach(ln => text(ln, M, 10, false));
-    ensure(132);
+    /* Checklist table with a tick in the Done / N/A / Issue found column. */
+    if ((pg.checklist || []).length) {
+      const cols = (pg.checklistCols && pg.checklistCols.length) ? pg.checklistCols : ['Done', 'N/A', 'Issue found'];
+      const tickW = 62, taskW = totalW - tickW * cols.length;
+      const bounds = [M, M + taskW]; cols.forEach(() => bounds.push(bounds[bounds.length - 1] + tickW));
+      const resultCol = res => {
+        const r = String(res || '').trim().toLowerCase(); if (!r) return -1;
+        const norm = s => s === 'n/a' ? 'na' : s;
+        let idx = cols.findIndex(c => norm(String(c).trim().toLowerCase()) === norm(r));
+        if (idx < 0 && r === 'done') idx = cols.findIndex(c => /done/i.test(c));
+        if (idx < 0 && (r === 'na' || r === 'n/a')) idx = cols.findIndex(c => /n\/a/i.test(c));
+        if (idx < 0 && r.startsWith('issue')) idx = cols.findIndex(c => /issue/i.test(c));
+        return idx;
+      };
+      const drawHeader = () => {
+        const rh = 18; ensure(rh + 1);
+        const top = y, bottom = y - rh;
+        rect(M, bottom, totalW, rh, 0.6, grid);
+        bounds.slice(1, -1).forEach(x => line(x, bottom, x, top, 0.6, grid));
+        textAt('TASK', M + 7, top - 12.5, 8.5, true);
+        cols.forEach((c, i) => { const label = String(c).toUpperCase(); textAt(label, bounds[i + 1] + tickW / 2 - estW(label, 8, true) / 2, top - 12.5, 8, true); });
+        y = bottom;
+      };
+      heading('Maintenance checklist');
+      drawHeader();
+      pg.checklist.forEach(([task, result]) => {
+        const lines = wrap(task, charsFor(taskW - 14, 9.5, false));
+        const rh = Math.max(17, lines.length * 13 + 6);
+        if (y - rh < BOTTOM) { newPage(); drawHeader(); }
+        const top = y, bottom = y - rh;
+        rect(M, bottom, totalW, rh, 0.6, grid);
+        bounds.slice(1, -1).forEach(x => line(x, bottom, x, top, 0.6, grid));
+        lines.forEach((ln, li) => textAt(ln, M + 7, top - 12 - li * 13, 9.5, false));
+        const ci = resultCol(result);
+        if (ci >= 0) tick(bounds[ci + 1] + tickW / 2, (top + bottom) / 2, 1);
+        y = bottom;
+      });
+    }
+    /* Overall result: checkbox + label for each option, ticking the selected one. */
+    if ((pg.resultOptions || []).length) {
+      heading('Overall result');
+      ensure(18); y -= 15;
+      let baseline = y, x = M;
+      pg.resultOptions.forEach(opt => {
+        const key = Array.isArray(opt) ? opt[0] : opt, label = String(Array.isArray(opt) ? opt[1] : opt);
+        const need = 13 + estW(label, 9.5, false) + 18;
+        if (x > M && x + need > W - M) { x = M; y -= 16; baseline = y; }
+        rect(x, baseline - 3, 9, 9, 0.8);
+        if (String(pg.result ?? '') === String(key) || String(pg.result ?? '') === label) tick(x + 4.5, baseline + 1.5, 0.75);
+        textAt(label, x + 13, baseline, 9.5, false);
+        x += need;
+      });
+      y = baseline - 6;
+    }
+    /* Parts / consumables used */
+    heading('Parts / consumables used');
+    wrap(pg.parts, charsFor(totalW - 14, 9.5, false)).forEach(ln => { if (String(ln).trim()) text(ln, M, 9.5, false); else blank(13); });
+    /* Findings and follow-up notes: the notes inside a box (the box continues on the next page if the notes are long). */
+    if (y - 150 < BOTTOM) newPage();
+    heading('Findings and follow-up notes');
+    const noteLines = wrap(pg.notes, charsFor(totalW - 14, 9.5, false));
+    let idx = 0, firstSeg = true;
+    while (idx < noteLines.length) {
+      if (y - 8 - BOTTOM < 24) { newPage(); continue; }
+      const top = y - 8, avail = top - BOTTOM;
+      const take = Math.min(Math.max(1, Math.floor((avail - 12) / 13)), noteLines.length - idx);
+      let segH = take * 13 + 12;
+      if (firstSeg && idx + take === noteLines.length) segH = Math.max(78, segH);
+      if (segH > avail) segH = avail;
+      const bottom = top - segH;
+      rect(M, bottom, totalW, segH, 0.7, grid);
+      noteLines.slice(idx, idx + take).forEach((ln, li) => textAt(ln, M + 7, top - 16 - li * 13, 9.5, false));
+      y = bottom; idx += take; firstSeg = false;
+      if (idx < noteLines.length) newPage();
+    }
+    /* Signatures: images above the lines, technician left and customer right, kept together. */
+    blank(28); ensure(96);
+    const lineY = y - 58, rightX = W - M - 210;
     const techImg = jpegBytes(pg.techSign), custImg = jpegBytes(pg.sign);
-    if (techImg) { page.imgs[2] = techImg; page.ops.push({ k: 'i', ref: 2, x: M, y: y - 78, w: 200, h: 72 }); }
-    if (custImg) { page.imgs[1] = custImg; page.ops.push({ k: 'i', ref: 1, x: W - M - 200, y: y - 78, w: 200, h: 72 }); }
-    page.ops.push({ k: 'l', x1: M, y1: y - 92, x2: M + 210, y2: y - 92 });
-    page.ops.push({ k: 'l', x1: W - M - 210, y1: y - 92, x2: W - M, y2: y - 92 });
-    page.ops.push({ k: 't', s: wrap(`Technician: ${pg.tech || ''}`, 40)[0], x: M, y: y - 108, size: 10, bold: false });
-    page.ops.push({ k: 't', s: wrap(`Customer: ${pg.rep || ''}`, 40)[0], x: W - M - 210, y: y - 108, size: 10, bold: false });
-    page.ops.push({ k: 't', s: 'Date and company stamp', x: W - M - 210, y: y - 122, size: 9, bold: false });
-    y -= 134;
+    const putImg = (img, ref, x) => { if (!img) return; page.imgs[ref] = img; const d = jpegSize(img); if (d) (page.imgDims = page.imgDims || {})[ref] = d; page.ops.push({ k: 'i', ref, x, y: Math.round(lineY + 6), w: 150, h: 48 }); };
+    putImg(techImg, 2, M);
+    putImg(custImg, 1, rightX);
+    line(M, lineY, M + 210, lineY, 0.8);
+    line(rightX, lineY, W - M, lineY, 0.8);
+    textAt(wrap(`Technician: ${pg.tech || ''}`, 40)[0], M, lineY - 16, 10, false);
+    textAt('Date:', M, lineY - 30, 10, false);
+    textAt(wrap(`Customer: ${pg.rep || ''}`, 40)[0], rightX, lineY - 16, 10, false);
+    textAt('Date and company stamp:', rightX, lineY - 30, 10, false);
+    y = lineY - 36;
   });
   return physical;
 }
 function contentOf(page) {
+  const stroke = o => `${o.c ? `${o.c[0]} ${o.c[1]} ${o.c[2]} RG ` : ''}${o.wdt || 0.6} w `;
+  const reset = o => o.c ? ' 0 0 0 RG' : '';
   return bytesOf(page.ops.map(o => o.k === 't' ? `BT /${o.bold ? 'F2' : 'F1'} ${o.size} Tf 1 0 0 1 ${o.x} ${o.y} Tm (${esc(o.s)}) Tj ET`
-    : o.k === 'l' ? `0.45 G 0.6 w ${o.x1} ${o.y1} m ${o.x2} ${o.y2} l S 0 G`
-      : `q ${o.w} 0 0 ${o.h} ${o.x} ${o.y} cm /Im${o.ref || 1} Do Q`).join('\n'));
+    : o.k === 'l' ? `${stroke(o)}${o.x1} ${o.y1} m ${o.x2} ${o.y2} l S${reset(o)}`
+      : o.k === 'r' ? `${stroke(o)}${o.x} ${o.y} ${o.w} ${o.h} re S${reset(o)}`
+        : `q ${o.w} 0 0 ${o.h} ${o.x} ${o.y} cm /Im${o.ref || 1} Do Q`).join('\n'));
 }
 function build(pages) {
   const physical = layout(pages);
