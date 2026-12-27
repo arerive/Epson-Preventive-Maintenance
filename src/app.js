@@ -552,12 +552,24 @@ const act = {
   backup() { download(`Epson PM backup ${now}.json`, [JSON.stringify(data)], 'application/json'); toast('Backup downloaded'); },
   syncNow() { syncNow(); },
   async exportVisits() {
-    const jobs = P.visitJobs(data), deleted = data.tombstones || [];
+    let jobs = P.visitJobs(data), deleted = data.tombstones || [];
     if (!jobs.length && !deleted.length) return toast('No saved visits to send yet');
-    if (!data.settings.syncKey) return toast('Ask the super admin to sign in and Save to GitHub once, then reopen this site and try again');
-    const payload = await window.LOCK.enc(data.settings.syncKey, { jobs, deleted });
-    download(`Epson PM visits ${now}.json`, [JSON.stringify({ format: 'epson-pm-visits-1', exportedAt: new Date().toISOString(), from: me ? me.name : '', payload }, null, 1)], 'application/json');
-    toast('Visits file downloaded. Send it to the super admin');
+    try {
+      if (!data.settings.syncKey && /^https?:/.test(location.protocol)) { await syncNow(); jobs = P.visitJobs(data); deleted = data.tombstones || []; }
+      if (!data.settings.syncKey) return await ask('One more step first', `<p>This device does not have the shared sync key yet, so the visits file cannot be locked for the super admin.</p><p><b>Super admin:</b> sign in on your own device, open Settings, tap <b>Save to GitHub → 1. Download locked file</b>, then upload it to GitHub with step 2. When it is published, the technician reopens this site and taps Send again. The super admin never needs to sign in on the technician's device.</p>`, 'Got it', { cancel: 'Close' });
+      const payload = await window.LOCK.enc(data.settings.syncKey, { jobs, deleted });
+      const text = JSON.stringify({ format: 'epson-pm-visits-1', exportedAt: new Date().toISOString(), from: me ? me.name : '', payload }, null, 1);
+      const name = `Epson PM visits ${now}.json`;
+      try {
+        const file = new File([text], name, { type: 'application/json' });
+        if (navigator.canShare && navigator.canShare({ files: [file] }) && window.matchMedia('(pointer: coarse)').matches) { await navigator.share({ files: [file], title: 'Epson PM visits to super admin' }); return toast('Visits file ready. Send it to the super admin'); }
+      } catch (err) { if (err && err.name === 'AbortError') return; }
+      download(name, [text], 'application/json');
+      toast('Visits file downloaded. Send it to the super admin');
+    } catch (err) {
+      console.error(err);
+      toast('Could not create the visits file. Please try again');
+    }
   },
   importVisits() { pickFile('.json,application/json', async file => {
     let f; try { f = JSON.parse(await file.text()); } catch { /* handled below */ }
