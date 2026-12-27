@@ -181,3 +181,11 @@ test('a technician visits file opens for the super admin, and the session key op
   const box3 = copy(await LOCK.seal(content2, { ...boss.team, users: boss.team.users.filter(u => u.id !== 'ali') }));
   assert.equal(await LOCK.openKey(box3, tech.key), undefined);
 });
+test('checklist has the job-list items that were not already covered, without duplicates', () => {
+  const keys = P.TASKS.map(t => t[0]), labels = P.TASKS.map(t => t[1]);
+  assert.equal(P.TASKS.length, 14);
+  assert.equal(new Set(keys).size, keys.length); assert.equal(new Set(labels).size, labels.length);
+  ['exterior', 'paper', 'quality', 'supplies', 'headclean', 'alignment', 'noises', 'firmware', 'wifi', 'feedback', 'so', 'cssticker']
+    .forEach(k => assert.ok(keys.includes(k), k));
+  assert.ok(P.TASKS.find(t => t[0] === 'exterior')[1].includes('ADF'), 'exterior label covers the fuller cleaning scope');
+});

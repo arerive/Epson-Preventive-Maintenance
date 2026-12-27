@@ -36,13 +36,23 @@ const MODELS = {
 const modelInfo = m => MODELS[m] || { interval: 6, box: '', rollers: '' };
 
 // ---------- Visit record ----------
+/* The 6 original tasks plus the ARK IT GLOBAL job-list items that were not already covered
+   (exterior cleaning, roller condition, print quality and ink/maintenance-box levels were duplicates). */
 const TASKS = [
-  ['exterior', 'Clean exterior and control panel'],
+  ['exterior', 'Clean exterior machine including ADF, paper tray, flatbed, bypass tray and all covers that can be opened'],
   ['scanner', 'Clean scanner glass and document feeder'],
   ['paper', 'Inspect paper feed path and rollers'],
   ['quality', 'Check print quality with a test page'],
+  ['headclean', 'Print head cleaning (if quality out)'],
+  ['alignment', 'Head alignment (if applicable)'],
   ['supplies', 'Review consumables and maintenance alerts'],
+  ['noises', 'Check for any unusual noises'],
+  ['firmware', 'Update printer firmware'],
+  ['wifi', 'Test Wi-Fi speed'],
   ['operation', 'Confirm device operation and report faults'],
+  ['feedback', 'Get feedback from end user (EU)'],
+  ['so', 'Record SO with pages of test print'],
+  ['cssticker', 'Check CS sticker info'],
 ];
 const TASK_RESULT = { done: 'Done', na: 'N/A', issue: 'Issue found' };
 const RESULTS = { ok: 'Completed - serviceable', follow: 'Completed - follow-up required', unable: 'Unable to complete' };
