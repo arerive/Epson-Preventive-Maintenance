@@ -551,19 +551,19 @@ async function machineDialog(m) {
   const isNew = !m; m = m || { customer: '', region: '', location: '', model: '', serial: '', start: '', expiry: '', contact: '' };
   const v = await ask(isNew ? 'Add new record' : 'Edit record', `${isNew ? `<p class="muted">Record No. ${P.nextNo(data)} in the database. PM dates are planned for you.</p>` : ''}<div class="fields">
     ${field('Customer (end user) *', 'customer', m.customer, 'list="dl1"')}<datalist id="dl1">${options([...new Set(data.machines.map(x => x.customer))])}</datalist>
-    ${field('Region', 'region', m.region, 'list="dl2"')}<datalist id="dl2">${options([...new Set([...P.AREAS.map(a => a.name), ...data.machines.map(x => x.region)])])}</datalist>
+    <div class="field"><label for="f_region">Region</label><select id="f_region" name="region">${options([['', 'Choose region'], ...new Set([...P.AREAS.map(a => a.name), ...data.machines.map(x => x.region).filter(Boolean), ...(m.region ? [m.region] : [])])], m.region)}</select></div>
     ${field('Location or department', 'location', m.location)}
     ${field('Model *', 'model', m.model, 'list="dl3"')}<datalist id="dl3">${options(Object.keys(P.MODELS))}</datalist>
     ${field('Serial number *', 'serial', m.serial, isNew ? 'autocapitalize="characters" spellcheck="false"' : 'readonly')}
     ${field('Contact name and number', 'contact', m.contact, 'placeholder="Name | 0123456789"')}
     ${field('Warranty start', 'start', m.start, 'type="date"')}${field('Warranty end', 'expiry', m.expiry, 'type="date"')}
-    <div class="field"><label for="f_area">Area</label><select id="f_area" name="area">${options([['', 'Choose from location'], ...new Set([...P.AREAS.map(a => a.name), ...areaNames()])], isNew ? '' : m.area)}</select></div>
-    <div class="field"><label for="f_interval">PM interval</label><select id="f_interval" name="interval">${options([['', 'Same as model'], ...[1, 2, 3, 4, 6, 12].map(n => [n, `Every ${n} month${n > 1 ? 's' : ''}`])], m.interval || '')}</select></div></div>`, isNew ? 'Add record' : 'Save', {
+    <div class="field"><label for="f_area">Area</label><select id="f_area" name="area">${options([['', isNew ? 'Choose from location' : 'Keep current area'], ...P.AREAS.map(a => a.name)], '')}</select></div>
+</div>`, isNew ? 'Add record' : 'Save', {
     check: v => !v.customer.trim() || !v.model.trim() || !v.serial.trim() ? 'Customer, model and serial number are required.' : isNew && !/^[A-Z0-9-]+$/.test(cleanSerial(v.serial)) ? 'Use only letters, numbers and dashes in the serial number.' : isNew && mach(cleanSerial(v.serial)) ? `This serial number is already in the database (${mach(cleanSerial(v.serial)).customer}).` : v.start && v.expiry && v.expiry < v.start ? 'Warranty end is before warranty start.' : '' });
   if (!v) return;
   Object.keys(v).forEach(k => { v[k] = v[k].trim(); });
   const serial = isNew ? cleanSerial(v.serial) : m.serial, loc = P.locate(v.region, v.location), same = !isNew && v.region === m.region && v.location === m.location;
-  const out = { ...m, ...v, model: v.model.toUpperCase(), serial, id: isNew ? serial : m.id, ...(isNew && { no: P.nextNo(data) }), site: same ? m.site : loc.site, area: v.area || loc.area };
+  const out = { ...m, ...v, model: v.model.toUpperCase(), serial, id: isNew ? serial : m.id, ...(isNew && { no: P.nextNo(data) }), site: same ? m.site : loc.site, area: v.area || (isNew ? loc.area : m.area) };
   const changed = isNew || out.area !== m.area || String(out.interval || '') !== String(m.interval || '') || out.model !== m.model;
   if (isNew) { data.machines.push(out); data.pending[serial] = 'new'; } else { touch(m.id); if (changed) data.jobs = data.jobs.filter(j => j.machineId !== m.id || j.status !== 'open' || j.date <= now || j.pinned); data.machines[data.machines.findIndex(x => x.id === m.id)] = out; }
   P.plan(data, now, { keepOpen: true }); save(); toast(isNew ? `Record No. ${out.no} added` : 'Record saved');
