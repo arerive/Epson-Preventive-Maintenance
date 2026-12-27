@@ -357,7 +357,7 @@ function record(arg) {
     <div class="fields">
       <div class="field"><label for="assetmodel">Filter by model</label><select id="assetmodel" name="assetmodel">${options([['', 'All models'], ...models], assetModel)}</select></div>
       <div class="field full"><label for="asset">Find asset by customer, location, model or serial number *</label><select id="asset" name="asset"${n && !edit ? '' : ' disabled'}>${n ? options([['', assets.length ? 'Search and select an asset' : 'No assets for this model'], ...assets.map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '') : '<option value="">Choose workbook first</option>'}</select><div class="help">Select a matching asset to fill its database details. Use the model filter to narrow the list.</div></div>
-      ${field('Maintenance date *', 'doneOn', r.doneOn, `type="date" max="${now}"`)}
+      ${field('Maintenance date *', 'doneOn', r.doneOn, `type="date"`)}
       <div class="field"><label for="f_tech">Technician *</label><select id="f_tech" name="tech">${options([['', 'Select technician'], ...techs], r.tech)}</select></div>
       ${field('Page counter / meter', 'pages', r.pages, 'type="number" min="0" inputmode="numeric" placeholder="Current reading"')}
     </div>
@@ -451,7 +451,7 @@ function refreshAssetOptions() {
 function submit(f) {
   const r = readForm(f), id = f.asset.value || (editing() ? job(formJob).machineId : ''), m = mach(id), miss = r.result === 'unable' ? [] : P.TASKS.map(t => t[0]).filter(k => !r.tasks[k]);
   const prev = m && jobsOf(id).filter(j => j.status === 'done' && j.id !== formJob && j.report.pages && j.doneOn <= r.doneOn).sort((a, b) => b.doneOn.localeCompare(a.doneOn))[0];
-  const [msg, el] = !m ? ['Select an asset first.', 'asset'] : !r.doneOn || r.doneOn > now ? ['Enter the maintenance date. It cannot be in the future.', 'doneOn'] : !r.tech ? ['Select the technician.', 'tech']
+  const [msg, el] = !m ? ['Select an asset first.', 'asset'] : !r.doneOn ? ['Enter the maintenance date.', 'doneOn'] : !r.tech ? ['Select the technician.', 'tech']
     : r.pages && prev && +r.pages < +prev.report.pages ? [`The page counter was ${num(prev.report.pages)} on ${P.fmtDate(prev.doneOn)}. It cannot be lower now.`, 'pages']
     : !r.result ? ['Select the overall result.', 'result'] : miss.length ? [`Tick the ${plural(miss.length, 'task')} marked in red. Use N/A if a task does not apply.`, 't_' + miss[0]]
     : !r.notes && (r.result !== 'ok' || Object.values(r.tasks).includes('issue')) ? ['Describe the issue in Findings and follow-up notes.', 'notes'] : [];
