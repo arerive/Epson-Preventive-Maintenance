@@ -214,7 +214,7 @@ let formJob = '';   // planned PM or saved visit the form was opened for
 let showAll = false, formSign = '', formTechSign = '';   // customer and technician signatures drawn on the pads, kept with the form until submit
 let assetModel = '';   // model filter in Record visit ('' = all models)
 const TECHNICIANS = ['Arif', 'Domo', 'Syahmi', 'Hafizi', 'Azwan'];   // choices in the Record visit dropdown
-const blank = () => ({ tasks: {}, pages: '', minutes: '', result: '', parts: '', notes: '', tech: '', techSign: '', rep: '', custSign: '', doneOn: now });
+const blank = () => ({ tasks: {}, pages: '', result: '', parts: '', notes: '', tech: '', techSign: '', rep: '', custSign: '', doneOn: now });
 const RESULT_PILL = { ok: ['ok', 'Completed'], follow: ['warn', 'Follow-up required'], unable: ['warn', 'Unable to complete'] };
 const resultPill = j => `<span class="pill ${RESULT_PILL[j.report.result][0]}">${RESULT_PILL[j.report.result][1]}</span>`;
 function record(arg) {
@@ -236,7 +236,6 @@ function record(arg) {
       ${field('Maintenance date *', 'doneOn', r.doneOn, `type="date" max="${now}"`)}
       <div class="field"><label for="f_tech">Technician *</label><select id="f_tech" name="tech">${options([['', 'Select technician'], ...techs], r.tech)}</select></div>
       ${field('Page counter / meter', 'pages', r.pages, 'type="number" min="0" inputmode="numeric" placeholder="Current reading"')}
-      ${field('Time on site (minutes)', 'minutes', r.minutes, 'type="number" min="0" inputmode="numeric" placeholder="e.g. 45"')}
     </div>
     <div id="summary">${m ? assetSummary(m) : ''}</div>
     <h2 class="section-title next"><span class="step">02</span> Maintenance checklist</h2>
@@ -274,9 +273,9 @@ function assetSummary(m) {
 function readForm(f) {
   const v = Object.fromEntries(new FormData(f)), tasks = {};
   P.TASKS.forEach(([k]) => { if (v['t_' + k]) tasks[k] = v['s_' + k]; });
-  return { tasks, pages: v.pages, minutes: v.minutes, result: v.result, parts: v.parts.trim(), notes: v.notes.trim(), tech: v.tech.trim(), techSign: formTechSign || '', rep: (v.rep || '').trim(), custSign: formSign || '', doneOn: v.doneOn };
+  return { tasks, pages: v.pages, result: v.result, parts: v.parts.trim(), notes: v.notes.trim(), tech: v.tech.trim(), techSign: formTechSign || '', rep: (v.rep || '').trim(), custSign: formSign || '', doneOn: v.doneOn };
 }
-const hasWork = r => Object.keys(r.tasks).length || r.pages || r.minutes || r.result || r.parts || r.notes || r.techSign || r.rep || r.custSign;
+const hasWork = r => Object.keys(r.tasks).length || r.pages || r.result || r.parts || r.notes || r.techSign || r.rep || r.custSign;
 const editing = () => formJob && job(formJob)?.status === 'done';
 /* Keep half-filled forms, one per asset, so closing the browser loses nothing. */
 function draft() {
@@ -337,7 +336,7 @@ function submit(f) {
   if (msg) { f.elements[el].focus(); f.elements[el].scrollIntoView({ block: 'center' }); if (matchMedia('(max-width: 760px)').matches) toast(msg); return; }
   const { doneOn, ...report } = r, wasEdit = editing(), old = wasEdit ? job(formJob).report : {};
   const j = P.recordVisit(data, { machineId: id, jobId: formJob, doneOn, report: { ...old, ...report }, stamp: Date.now() });
-  j.savedAt = new Date().toISOString();
+  j.savedAt = new Date().toISOString(); delete j.report.minutes;   // time-on-site was removed; drop it from edited old visits too
   if (!data.settings.technicians.includes(r.tech)) data.settings.technicians.push(r.tech);
   save(); toast(`Visit saved for ${m.customer}, ${m.model}`);
   go(wasEdit ? '#/job/' + encodeURIComponent(j.id) : '#/record'); scrollTo(0, 0);
@@ -379,7 +378,7 @@ function jobView(id) {
   const r = j.report || {}, k = e(id), skipped = j.status === 'skipped';
   hero(`${m.customer}, ${m.model}`, `${back('#/record', 'Record visit')} · ${back('#/machine/' + m.id, m.serial)} · ${e(m.location)}`);
   return `<div class="bar"><div><strong>${skipped ? `Skipped PM, ${P.fmtDate(j.date)}` : P.RESULTS[r.result]}</strong><small>${skipped ? e(j.reason) || 'No reason given' : `${P.fmtDate(j.doneOn)} by ${e(r.tech)}`}</small></div><div class="bar-actions">${skipped ? `<button class="button secondary" data-act="unskip" data-k="${k}">Plan again</button>` : `<button class="button secondary" data-act="printJob" data-k="${k}">Print report</button><button class="button secondary" data-act="pdfJob" data-k="${k}">PDF</button>${P.parseContacts(m.contact)[0] ? `<button class="button secondary" data-act="waPdf" data-k="${k}">WhatsApp report</button>` : ''}<a class="button secondary" href="#/record/${e(encodeURIComponent(id))}">Edit</a>${j.extra ? `<button class="button danger" data-act="remove" data-k="${k}">Delete</button>` : `<button class="button danger" data-act="undo" data-k="${k}">Undo</button>`}`}</div></div>
-  ${skipped ? '' : `<section class="card"><h2 class="section-title">Visit details</h2>${facts([['Page counter', num(r.pages)], ['Time on site', r.minutes ? plural(+r.minutes, 'minute') : ''], ['Parts used', e(r.parts)], r.colour && ['Colour pages', num(r.colour)], r.rep && ['Customer representative', e(r.rep)], ['Notes', e(r.notes), true]], 'three')}</section>
+  ${skipped ? '' : `<section class="card"><h2 class="section-title">Visit details</h2>${facts([['Page counter', num(r.pages)], ['Parts used', e(r.parts)], r.colour && ['Colour pages', num(r.colour)], r.rep && ['Customer representative', e(r.rep)], ['Notes', e(r.notes), true]], 'three')}</section>
   <section class="card"><h2 class="section-title">Maintenance checklist</h2>${P.TASKS.map(([t, l]) => `<div class="record"><strong>${l}</strong><span class="pill ${{ done: 'ok', issue: 'warn' }[r.tasks[t]] || ''}">${P.TASK_RESULT[r.tasks[t]] || 'Not marked'}</span></div>`).join('')}</section>`}`;
 }
 
@@ -499,9 +498,9 @@ function excelSheets() {
   const cts = m => { const c = P.parseContacts(m.contact); return [c.map(x => x.name).join(' / '), c.map(x => x.phone).join(' / ')]; }, date = d => d ? { d } : '';
   const W = m => { const w = P.warranty(m, now); return w.key === 'expired' ? { v: 'Expired', s: 'late' } : w.label; };
   const active = data.machines.filter(m => !m.retired), at = data.jobs.map(j => P.monthIdx(j.date)), lo = Math.min(...at), months = at.length ? Array.from({ length: Math.max(...at) - lo + 1 }, (_, i) => lo + i) : [], rows = yearRows();
-  const sched = visits(data.jobs).flatMap(v => v.jobs.map((j, i) => { const m = v.machines[i], r = j.status === 'done' ? j.report : {}; return [{ d: j.date }, P.DAYS[P.dow(j.date)], m.area, m.customer, m.location, m.model, m.serial, ...cts(m), date(m.expiry), W(m), status(j), date(j.doneOn), r.tech || '', r.pages ? +r.pages : '', r.minutes ? +r.minutes : '', ...P.TASKS.map(([t]) => r.tasks ? P.TASK_RESULT[r.tasks[t]] || 'Not marked' : ''), r.parts || '', r.notes || j.reason || '']; }));
+  const sched = visits(data.jobs).flatMap(v => v.jobs.map((j, i) => { const m = v.machines[i], r = j.status === 'done' ? j.report : {}; return [{ d: j.date }, P.DAYS[P.dow(j.date)], m.area, m.customer, m.location, m.model, m.serial, ...cts(m), date(m.expiry), W(m), status(j), date(j.doneOn), r.tech || '', r.pages ? +r.pages : '', ...P.TASKS.map(([t]) => r.tasks ? P.TASK_RESULT[r.tasks[t]] || 'Not marked' : ''), r.parts || '', r.notes || j.reason || '']; }));
   return [
-    { name: 'PM Schedule', cols: [13, 6, 30, 30, 20, 12, 14, 20, 22, 14, 14, 27, 13, 16, 12, 10, ...P.TASKS.map(() => 14), 22, 36], freeze: 0, rows: [['PM date', 'Day', 'Area', 'Customer', 'Location', 'Model', 'Serial number', 'Contact', 'Phone', 'Warranty until', 'Warranty', 'PM status', 'Completed', 'Technician', 'Page counter', 'Minutes', ...P.TASKS.map(t => t[1]), 'Parts used', 'Notes'], ...sched] },
+    { name: 'PM Schedule', cols: [13, 6, 30, 30, 20, 12, 14, 20, 22, 14, 14, 27, 13, 16, 12, ...P.TASKS.map(() => 14), 22, 36], freeze: 0, rows: [['PM date', 'Day', 'Area', 'Customer', 'Location', 'Model', 'Serial number', 'Contact', 'Phone', 'Warranty until', 'Warranty', 'PM status', 'Completed', 'Technician', 'Page counter', ...P.TASKS.map(t => t[1]), 'Parts used', 'Notes'], ...sched] },
     { name: 'Year Plan', cols: [30, 30, 18, 10, ...months.map(() => 10)], freeze: 2, rows: [['Area', 'Customer', 'Site', 'Machines', ...months.map(P.monthLabel)], ...rows.map(r => [r.area, r.customer, r.site, r.n, ...months.map(i => { const c = r.cells[i]; if (!c) return ''; const done = c.every(v => v.jobs.every(P.isDone)); return c.length === 1 ? { d: c[0].date, s: done ? 'shortDone' : 'short' } : { v: c.map(v => P.fmtDate(v.date).slice(0, -5)).join(', '), ...(done && { s: 'done' }) }; })])] },
     { name: 'Machines', cols: [6, 30, 15, 20, 12, 14, 14, 14, 14, 14, 20, 22, 12, 13, 13, 22], freeze: 0, rows: [['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial number', 'Warranty start', 'Warranty until', 'Warranty', 'Page limit', 'Contact', 'Phone', 'PM every (months)', 'Last PM', 'Next PM', 'Missing details'], ...active.map(m => [+m.no || m.no || '', m.customer, m.region, m.location, m.model, m.serial, date(m.start), date(m.expiry), W(m), m.pageLimit || '', ...cts(m), P.intervalOf(m, data.settings), date(lastDone(m.id)?.doneOn), date(nextOpen(m.id)?.date), P.missingInfo(m).join(', ')])] },
     { name: 'PM Checklist', cols: [60, 10, 10, 14], freeze: 0, rows: [['Task', ...Object.values(P.TASK_RESULT)], ...P.TASKS.map(t => [t[1], '', '', ''])] },
@@ -513,7 +512,7 @@ function sheet(j) {
   const m = mach(j.machineId), r = j.status === 'done' ? j.report : { tasks: {} }, c = P.parseContacts(m.contact)[0], co = data.settings.company;
   const row = (a, b, x, y) => `<tr><td>${a}</td><td>${e(b)}</td><td>${x}</td><td>${e(y)}</td></tr>`;
   return `<div class="sheet"><header><div><h1>Preventive maintenance report</h1>${co ? `<div>${e(co)}</div>` : ''}</div><div>Date: <b>${P.fmtDate(j.doneOn || j.date)}</b></div></header>
-  <table class="info">${row('Customer', m.customer, 'Model', m.model)}${row('Location', m.location + (m.location !== m.region ? ', ' + m.region : ''), 'Serial number', m.serial)}${row('Contact', c ? `${c.name} ${c.phone}` : '', 'Warranty expiry', P.fmtDate(m.expiry))}${row('Page counter', num(r.pages), 'Time on site', r.minutes ? plural(+r.minutes, 'minute') : '')}</table>
+  <table class="info">${row('Customer', m.customer, 'Model', m.model)}${row('Location', m.location + (m.location !== m.region ? ', ' + m.region : ''), 'Serial number', m.serial)}${row('Contact', c ? `${c.name} ${c.phone}` : '', 'Warranty expiry', P.fmtDate(m.expiry))}${row('Page counter', num(r.pages), 'Technician', r.tech || '')}</table>
   <h2>Maintenance checklist</h2><table><tr><th>Task</th>${Object.values(P.TASK_RESULT).map(t => `<th class="tick">${t}</th>`).join('')}</tr>${P.TASKS.map(([k, t]) => `<tr><td>${t}</td>${Object.keys(P.TASK_RESULT).map(o => `<td class="tick">${r.tasks[k] === o ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
   <h2>Overall result</h2><p>${Object.entries(P.RESULTS).map(([k, t]) => `${r.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
   <h2>Parts / consumables used</h2><div>${e(r.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(r.notes)}</div>
@@ -526,7 +525,7 @@ function sheetData(j) {
   const m = mach(j.machineId), r = j.report || {}, c = P.parseContacts(m.contact)[0];
   return { title: 'Preventive maintenance report', subtitle: `${m.customer} · ${m.model} · ${m.serial}`,
     rows: [['Location', `${m.location}${m.location !== m.region ? ', ' + m.region : ''}`], ['Contact', c ? `${c.name} ${c.phone}` : ''], ['Warranty until', P.fmtDate(m.expiry)],
-      ['Completed', P.fmtDate(j.doneOn)], ['Page counter', r.pages ? num(r.pages) : ''], ['Time on site', r.minutes ? plural(+r.minutes, 'minute') : ''],
+      ['Completed', P.fmtDate(j.doneOn)], ['Page counter', r.pages ? num(r.pages) : ''],
       ['Parts / consumables used', r.parts || ''], ['Technician', r.tech || ''], ['Overall result', P.RESULTS[r.result] || '']],
     checklist: P.TASKS.map(([k, t]) => [t, r.tasks ? P.TASK_RESULT[r.tasks[k]] || 'Not marked' : 'Not marked']),
     notes: r.notes || j.reason || '', tech: r.tech || '', techSign: r.techSign || '', rep: r.rep || '', sign: r.custSign || '' };
