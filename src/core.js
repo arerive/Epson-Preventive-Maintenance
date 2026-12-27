@@ -48,7 +48,6 @@ const TASKS = [
   ['supplies', 'Review consumables and maintenance alerts'],
   ['noises', 'Check for any unusual noises'],
   ['firmware', 'Update printer firmware'],
-  ['wifi', 'Test Wi-Fi speed'],
   ['operation', 'Confirm device operation and report faults'],
   ['feedback', 'Get feedback from end user (EU)'],
   ['so', 'Record SO with pages of test print'],
