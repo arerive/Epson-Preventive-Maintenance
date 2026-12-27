@@ -144,12 +144,12 @@ dialog h2 { margin-bottom: 8px; } dialog .fields { margin-top: 14px; } dialog .e
   body { background: #fff; } body > :not(#print) { display: none !important; }
   #print { display: block; font-size: 11pt; line-height: 1.35; }
   .sheet { break-after: page; } .sheet:last-child { break-after: auto; }
-  .sheet header { display: flex; justify-content: space-between; align-items: end; border-bottom: 1.5pt solid #174f78; padding-bottom: 7pt; margin-bottom: 10pt; }
+  .sheet header { display: flex; justify-content: space-between; align-items: end; border-bottom: 1.5pt solid #174f78; padding-bottom: 6pt; margin-bottom: 8pt; }
   .rptlogo { height: 44pt; width: auto; display: block; margin-bottom: 6pt; }
-  .sheet h1 { font-size: 19pt; } .sheet h2 { font-size: 12.5pt; margin: 14pt 0 5pt; }
-  .sheet table { font-size: 10.5pt; } .sheet td, .sheet th { padding: 5pt 7pt; border: .5pt solid #9aabb6 !important; background: none; color: #000; }
+  .sheet h1 { font-size: 19pt; } .sheet h2 { font-size: 12.5pt; margin: 10pt 0 4pt; }
+  .sheet table { font-size: 10.5pt; } .sheet td, .sheet th { padding: 3.5pt 7pt; border: .5pt solid #9aabb6 !important; background: none; color: #000; }
   .sheet .tick { width: 62pt; text-align: center; } .sheet .info td:nth-child(odd) { width: 19%; color: #455; } .sheet .info td:nth-child(even) { width: 31%; font-weight: 600; }
-  .sheet .remarks { border: .5pt solid #9aabb6; min-height: 90pt; padding: 6pt 7pt; white-space: pre-wrap; }
-  .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 28pt; margin-top: 52pt; break-inside: avoid; } .sign div { border-top: .75pt solid #000; padding-top: 4pt; }
-  .sign .signed { border-top: 0; } .sign .signed img { display: block; height: 40pt; max-width: 170pt; object-fit: contain; border-bottom: .75pt solid #000; padding-bottom: 2pt; margin-bottom: 4pt; }
+  .sheet .remarks { border: .5pt solid #9aabb6; min-height: 64pt; padding: 6pt 7pt; white-space: pre-wrap; }
+  .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 28pt; margin-top: 30pt; break-inside: avoid; } .sign div { border-top: .75pt solid #000; padding-top: 4pt; }
+  .sign .signed { border-top: 0; } .sign .signed img { display: block; height: 38pt; max-width: 170pt; object-fit: contain; border-bottom: .75pt solid #000; padding-bottom: 2pt; margin-bottom: 4pt; }
 }

@@ -1,12 +1,16 @@
 // The PDF writer cannot be opened here, so the tests check the file structure itself:
 // header, xref offsets pointing at the right objects, page count and embedded signature.
+// The page data mirrors sheetData() in app.js, which follows the printed report template.
 const test = require('node:test'), assert = require('node:assert');
 const PDF = require('../src/pdf.js');
 const sign = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg-bytes').toString('base64');
-const page = o => ({ title: 'Preventive maintenance report', subtitle: 'Kedai A (WF-C579R) S001',
-  rows: [['Location', 'Puchong'], ['Overall result', 'Completed - serviceable']],
-  checklist: [['Clean exterior and control panel', 'Done'], ['Check print quality with a test page', 'Issue found']],
-  notes: 'All good except the (worn) roller.', tech: 'Arif', rep: 'Ali', sign, ...o });
+const page = o => ({ title: 'Preventive maintenance report', company: '', dateText: '27 Dec 2026', logo: '',
+  info: [['Customer', 'Kedai A', 'Model', 'WF-C579R'], ['Location', 'Puchong', 'Serial number', 'S001'],
+    ['Contact', 'Ali 0121112222', 'Warranty expiry', '1 Oct 2026'], ['Page counter', '88', 'Technician', 'Arif']],
+  checklist: [['Clean the printer', 'done'], ['Check print quality with a test page', 'issue'], ['Update printer firmware', 'na']],
+  checklistCols: ['Done', 'N/A', 'Issue found'],
+  resultOptions: [['ok', 'Completed - serviceable'], ['follow', 'Completed - follow-up required'], ['unable', 'Unable to complete']], result: 'ok',
+  parts: '', notes: 'All good except the (worn) roller.', tech: 'Arif', rep: 'Ali', sign, ...o });
 const text = pdf => Buffer.from(pdf).toString('latin1');
 
 test('builds a structurally valid PDF with a signature image', () => {
@@ -28,7 +32,7 @@ test('builds a structurally valid PDF with a signature image', () => {
 });
 test('long notes flow onto a second page and each visit gets its own pages', () => {
   const long = page({ notes: 'word '.repeat(1500) });
-  const pdf = PDF.build([long, page({ subtitle: 'Firma B (WF-M21000) S002' })]), s = text(pdf);
+  const pdf = PDF.build([long, page({ info: [['Customer', 'Firma B', 'Model', 'WF-M21000'], ['Location', 'Admin', 'Serial number', 'S002'], ['Contact', '', 'Warranty expiry', ''], ['Page counter', '', 'Technician', '']] })]), s = text(pdf);
   const pages = PDF.layout([long, page({})]).length;
   assert.ok(pages >= 3);
   assert.equal((s.match(/\/Type \/Page[^s]/g) || []).length, pages);
@@ -62,4 +66,25 @@ test('a report logo embeds as a third image at its real size', () => {
   assert.ok(s.includes('/Im3'), 'logo image referenced');
   assert.ok(s.includes('/Width 200') && s.includes('/Height 100'), 'logo dimensions from the JPEG');
   assert.equal((s.match(/DCTDecode/g) || []).length, 1);
+});
+test('follows the printed template: info table, tick checklist, result, parts and findings box', () => {
+  const p = page({ parts: 'Toner cartridge' }), s = text(PDF.build([p])), ops = PDF.layout([p])[0].ops;
+  for (const t of ['(Customer)', '(Model)', '(Serial number)', '(Warranty expiry)', '(Page counter)', '(Technician)', '(27 Dec 2026)',
+    '(TASK)', '(DONE)', '(N/A)', '(ISSUE FOUND)', '(Clean the printer)', '(Parts / consumables used)', '(Toner cartridge)',
+    '(Findings and follow-up notes)', '(Date and company stamp:)'])
+    assert.ok(s.includes(t), `template text ${t}`);
+  const rects = ops.filter(o => o.k === 'r');
+  assert.ok(rects.length >= 12, `bordered table cells and findings box drawn (${rects.length} rects)`);   // 4 info rows + checklist header + 3 rows + 3 checkboxes + findings box
+  const ticks = ops.filter(o => o.k === 'l' && o.wdt === 1.15);
+  assert.equal(ticks.length, 8, 'a tick (2 strokes) per marked task plus the selected result');   // 3 tasks + 1 result
+  assert.equal(PDF.layout([p]).length, 1, 'a typical report fits on one A4 page');
+});
+test('legacy page data (rows and Done / Issue found text) still builds', () => {
+  const pdf = PDF.build([{ title: 'Preventive maintenance report', subtitle: 'Kedai A (WF-C579R) S001',
+    rows: [['Location', 'Puchong'], ['Overall result', 'Completed - serviceable']],
+    checklist: [['Clean the printer', 'Done'], ['Check print quality with a test page', 'Issue found']],
+    notes: 'All good.', tech: 'Arif', rep: 'Ali', sign }]), s = text(pdf);
+  assert.ok(s.includes('(Location)') && s.includes('(Puchong)'));
+  assert.ok(s.includes('(TASK)') && s.includes('(DONE)'));
+  assert.equal(PDF.layout([{ rows: [['Location', 'Puchong']], checklist: [['Clean the printer', 'Done']], notes: '', tech: '', rep: '' }])[0].ops.filter(o => o.k === 'l' && o.wdt === 1.15).length, 2, 'Done text ticks the Done column');
 });

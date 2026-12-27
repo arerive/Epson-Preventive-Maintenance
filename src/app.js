@@ -650,28 +650,42 @@ function excelSheets() {
   ];
 }
 
-// ---------- Print ----------
+// ---------- Print / PDF report (one shared template for every report output) ----------
+/* reportView() collects everything a report needs, once. sheet() renders it as the printed
+   form and sheetData() as the generated PDF, so print, PDF download and WhatsApp PDF all
+   follow the same template: header, info table, tick checklist, result, parts, findings, signatures. */
+function reportView(j) {
+  const m = mach(j.machineId), r = j.status === 'done' ? j.report || {} : {}, c = P.parseContacts(m.contact)[0];
+  return { m, r,
+    company: data.settings.company, logo: data.settings.logo || '', dateText: P.fmtDate(j.doneOn || j.date),
+    info: [['Customer', m.customer, 'Model', m.model],
+      ['Location', m.location + (m.location !== m.region ? ', ' + m.region : ''), 'Serial number', m.serial],
+      ['Contact', c ? `${c.name} ${c.phone}` : '', 'Warranty expiry', P.fmtDate(m.expiry)],
+      ['Page counter', num(r.pages), 'Technician', r.tech || '']],
+    checklistCols: Object.values(P.TASK_RESULT), checklistKeys: Object.keys(P.TASK_RESULT),
+    checklist: P.TASKS.map(([k, t]) => [t, r.tasks && r.tasks[k] ? r.tasks[k] : '']),
+    resultOptions: Object.entries(P.RESULTS), result: r.result || '',
+    parts: r.parts || '', notes: r.notes || '',
+    tech: r.tech || '', techSign: r.techSign || '', rep: r.rep || '', custSign: r.custSign || '' };
+}
 function sheet(j) {
-  const m = mach(j.machineId), r = j.status === 'done' ? j.report : { tasks: {} }, c = P.parseContacts(m.contact)[0], co = data.settings.company;
-  const row = (a, b, x, y) => `<tr><td>${a}</td><td>${e(b)}</td><td>${x}</td><td>${e(y)}</td></tr>`;
-  return `<div class="sheet"><header><div>${data.settings.logo ? `<img class="rptlogo" src="${e(data.settings.logo)}" alt="">` : ''}<h1>Preventive maintenance report</h1>${co ? `<div>${e(co)}</div>` : ''}</div><div>Date: <b>${P.fmtDate(j.doneOn || j.date)}</b></div></header>
-  <table class="info">${row('Customer', m.customer, 'Model', m.model)}${row('Location', m.location + (m.location !== m.region ? ', ' + m.region : ''), 'Serial number', m.serial)}${row('Contact', c ? `${c.name} ${c.phone}` : '', 'Warranty expiry', P.fmtDate(m.expiry))}${row('Page counter', num(r.pages), 'Technician', r.tech || '')}</table>
-  <h2>Maintenance checklist</h2><table><tr><th>Task</th>${Object.values(P.TASK_RESULT).map(t => `<th class="tick">${t}</th>`).join('')}</tr>${P.TASKS.map(([k, t]) => `<tr><td>${t}</td>${Object.keys(P.TASK_RESULT).map(o => `<td class="tick">${r.tasks[k] === o ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
-  <h2>Overall result</h2><p>${Object.entries(P.RESULTS).map(([k, t]) => `${r.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
-  <h2>Parts / consumables used</h2><div>${e(r.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(r.notes)}</div>
-  <div class="sign"><div class="${r.techSign ? 'signed' : ''}">${r.techSign ? `<img class="custsign" src="${e(r.techSign)}" alt="Technician signature">` : ''}<span>Technician: ${e(r.tech)}<br>Date:</span></div><div class="${r.custSign ? 'signed' : ''}">${r.custSign ? `<img class="custsign" src="${e(r.custSign)}" alt="Customer signature">` : ''}<span>Customer: ${e(r.rep)}<br>Date and company stamp:</span></div></div></div>`;
+  const v = reportView(j);
+  const row = x => `<tr>${x.slice(0, 2).concat(x.slice(2)).map((cell, i) => `<td>${i % 2 === 0 ? cell : e(cell)}</td>`).join('')}</tr>`;
+  return `<div class="sheet"><header><div>${v.logo ? `<img class="rptlogo" src="${e(v.logo)}" alt="">` : ''}<h1>Preventive maintenance report</h1>${v.company ? `<div>${e(v.company)}</div>` : ''}</div><div>Date: <b>${v.dateText}</b></div></header>
+  <table class="info">${v.info.map(row).join('')}</table>
+  <h2>Maintenance checklist</h2><table><tr><th>Task</th>${v.checklistCols.map(t => `<th class="tick">${t}</th>`).join('')}</tr>${v.checklist.map(([t, res]) => `<tr><td>${t}</td>${v.checklistKeys.map(k => `<td class="tick">${k === res ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
+  <h2>Overall result</h2><p>${v.resultOptions.map(([k, t]) => `${v.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
+  <h2>Parts / consumables used</h2><div>${e(v.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(v.notes)}</div>
+  <div class="sign"><div class="${v.techSign ? 'signed' : ''}">${v.techSign ? `<img class="custsign" src="${e(v.techSign)}" alt="Technician signature">` : ''}<span>Technician: ${e(v.tech)}<br>Date:</span></div><div class="${v.custSign ? 'signed' : ''}">${v.custSign ? `<img class="custsign" src="${e(v.custSign)}" alt="Customer signature">` : ''}<span>Customer: ${e(v.rep)}<br>Date and company stamp:</span></div></div></div>`;
 }
 function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skipped').map(sheet).join(''); window.print(); }
 
 /* ---------- PDF report and WhatsApp ---------- */
 function sheetData(j) {
-  const m = mach(j.machineId), r = j.report || {}, c = P.parseContacts(m.contact)[0];
-  return { title: 'Preventive maintenance report', subtitle: `${m.customer} · ${m.model} · ${m.serial}`, logo: data.settings.logo || '',
-    rows: [['Location', `${m.location}${m.location !== m.region ? ', ' + m.region : ''}`], ['Contact', c ? `${c.name} ${c.phone}` : ''], ['Warranty until', P.fmtDate(m.expiry)],
-      ['Completed', P.fmtDate(j.doneOn)], ['Page counter', r.pages ? num(r.pages) : ''],
-      ['Parts / consumables used', r.parts || ''], ['Technician', r.tech || ''], ['Overall result', P.RESULTS[r.result] || '']],
-    checklist: P.TASKS.map(([k, t]) => [t, r.tasks ? P.TASK_RESULT[r.tasks[k]] || 'Not marked' : 'Not marked']),
-    notes: r.notes || j.reason || '', tech: r.tech || '', techSign: r.techSign || '', rep: r.rep || '', sign: r.custSign || '' };
+  const v = reportView(j);
+  return { title: 'Preventive maintenance report', company: v.company, dateText: v.dateText, logo: v.logo, info: v.info,
+    checklist: v.checklist, checklistCols: v.checklistCols, resultOptions: v.resultOptions, result: v.result,
+    parts: v.parts, notes: v.notes, tech: v.tech, techSign: v.techSign, rep: v.rep, sign: v.custSign };
 }
 const pdfBlob = js => new Blob([window.PMPDF.build(js.map(sheetData))], { type: 'application/pdf' });
 function pdfName(js) { const m = mach(js[0].machineId), r = js[0].report || {}; return `Epson PM report ${m.serial} ${r.doneOn || js[0].date}.pdf`; }
