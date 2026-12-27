@@ -6,6 +6,7 @@ const e = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&
 const num = n => n === '' || n == null ? '' : Number(n).toLocaleString('en-MY');
 const plural = (n, w) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
 const now = P.today();
+const maxDate = `${+now.slice(0, 4) + 5}-12-31`;   // visit dates: at most 5 years ahead, rolls forward each year
 /* Page title in the header. */
 function hero(title, sub = '') { $('#title').textContent = title; $('#sub').innerHTML = sub; }
 
@@ -357,7 +358,7 @@ function record(arg) {
     <div class="fields">
       <div class="field"><label for="assetmodel">Filter by model</label><select id="assetmodel" name="assetmodel">${options([['', 'All models'], ...models], assetModel)}</select></div>
       <div class="field full"><label for="asset">Find asset by customer, location, model or serial number *</label><select id="asset" name="asset"${n && !edit ? '' : ' disabled'}>${n ? options([['', assets.length ? 'Search and select an asset' : 'No assets for this model'], ...assets.map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '') : '<option value="">Choose workbook first</option>'}</select><div class="help">Select a matching asset to fill its database details. Use the model filter to narrow the list.</div></div>
-      ${field('Maintenance date *', 'doneOn', r.doneOn, `type="date"`)}
+      ${field('Maintenance date *', 'doneOn', r.doneOn, `type="date" max="${maxDate}"`)}
       <div class="field"><label for="f_tech">Technician *</label><select id="f_tech" name="tech">${options([['', 'Select technician'], ...techs], r.tech)}</select></div>
       ${field('Page counter / meter', 'pages', r.pages, 'type="number" min="0" inputmode="numeric" placeholder="Current reading"')}
     </div>
@@ -451,7 +452,7 @@ function refreshAssetOptions() {
 function submit(f) {
   const r = readForm(f), id = f.asset.value || (editing() ? job(formJob).machineId : ''), m = mach(id), miss = r.result === 'unable' ? [] : P.TASKS.map(t => t[0]).filter(k => !r.tasks[k]);
   const prev = m && jobsOf(id).filter(j => j.status === 'done' && j.id !== formJob && j.report.pages && j.doneOn <= r.doneOn).sort((a, b) => b.doneOn.localeCompare(a.doneOn))[0];
-  const [msg, el] = !m ? ['Select an asset first.', 'asset'] : !r.doneOn ? ['Enter the maintenance date.', 'doneOn'] : !r.tech ? ['Select the technician.', 'tech']
+  const [msg, el] = !m ? ['Select an asset first.', 'asset'] : !r.doneOn ? ['Enter the maintenance date.', 'doneOn'] : r.doneOn > maxDate ? ['Enter the maintenance date. It cannot be more than 5 years ahead.', 'doneOn'] : !r.tech ? ['Select the technician.', 'tech']
     : r.pages && prev && +r.pages < +prev.report.pages ? [`The page counter was ${num(prev.report.pages)} on ${P.fmtDate(prev.doneOn)}. It cannot be lower now.`, 'pages']
     : !r.result ? ['Select the overall result.', 'result'] : miss.length ? [`Tick the ${plural(miss.length, 'task')} marked in red. Use N/A if a task does not apply.`, 't_' + miss[0]]
     : !r.notes && (r.result !== 'ok' || Object.values(r.tasks).includes('issue')) ? ['Describe the issue in Findings and follow-up notes.', 'notes'] : [];
@@ -732,7 +733,7 @@ const act = {
   }); },
   async move(k) {
     const v = visits(data.jobs).find(x => x.key === k), open = v.jobs.filter(j => j.status === 'open');
-    const r = await ask('Change visit date', `<p>${e(v.customer)}, ${e(v.site)}: ${plural(open.length, 'machine')}</p><div class="fields">${field('New date', 'date', v.date < now ? now : v.date, `type="date" min="${now}"`, '', 'full')}</div><br><p class="muted" id="dinfo"></p>`, 'Change date', { check: x => !x.date ? 'Choose a date.' : x.date < now ? 'Choose today or a later date.' : '' });
+    const r = await ask('Change visit date', `<p>${e(v.customer)}, ${e(v.site)}: ${plural(open.length, 'machine')}</p><div class="fields">${field('New date', 'date', v.date < now ? now : v.date, `type="date" min="${now}" max="${maxDate}"`, '', 'full')}</div><br><p class="muted" id="dinfo"></p>`, 'Change date', { check: x => !x.date ? 'Choose a date.' : x.date < now ? 'Choose today or a later date.' : x.date > maxDate ? 'Choose a date within the next 5 years.' : '' });
     if (!r) return;
     open.forEach(j => { j.date = r.date; j.pinned = true; }); save(); location.hash = '#/visit/' + encodeURIComponent(r.date + '|' + k.slice(11)); toast(`Moved to ${P.fmtDay(r.date)}`);
   },
