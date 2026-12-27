@@ -101,14 +101,14 @@ const savedDay = iso => { const d = new Date(iso); return P.fmtDate(`${d.getFull
 const showBox = '<label class="show"><input type="checkbox" data-in="show"> Show password</label>';
 /* Shown every time the page opens. Nothing else is drawn until the password opens the database. */
 function gate() {
-  hero('Preventive maintenance', 'Enter your password to continue.');
-  return `<form id="unlock" class="card unlock"><h2>Open the database</h2>
+  hero('Preventive Maintenance', 'Enter Your Password');
+  return `<form id="unlock" class="card unlock"><h2>Open The Database</h2>
     <div class="field"><label for="f_pw">Password</label><input id="f_pw" name="pw" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" autofocus></div>${showBox}
     <p class="err" role="alert" id="pwerr"></p><div class="actions"><button class="button">Open</button></div></form>`;
 }
 async function unlock(f) {
   const b = f.querySelector('button'), err = t => { b.disabled = false; b.textContent = 'Open'; $('#pwerr').textContent = t; f.pw.focus(); };
-  if (!f.pw.value.trim()) return err('Enter the password.');
+  if (!f.pw.value.trim()) return err('Enter The Password.');
   if (!window.LOCK.ready()) return err('This browser cannot open the locked database. Use a current version of Chrome, Edge or Safari.');
   $('#pwerr').textContent = ''; b.disabled = true; b.textContent = 'Opening…';
   await fetching;
@@ -116,7 +116,7 @@ async function unlock(f) {
   if (!box) return err('The database could not be reached. Check your internet connection and try again.');
   const tryOpen = () => window.LOCK.open(box, f.pw.value).catch(() => null), was = box.saved; let db = await tryOpen();
   if (!db) { await (fetching = fetchBox()); if (box.saved !== was) db = await tryOpen(); }   // the page may have been open since before an update
-  if (!db) return err('That password is not correct.');
+  if (!db) return err('Incorrect Password.');
   await applyDb(db);
   unlocked = true; render(); $('#title').focus({ preventScroll: true });
   maybeSyncVisits();
