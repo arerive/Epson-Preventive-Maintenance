@@ -272,7 +272,7 @@ async function lockFile(f) {
 
 // ---------- Users and page access ----------
 const PAGES = { dashboard: 'Dashboard', record: 'Record visit', machines: 'Machines', settings: 'Settings' };
-const isAdmin = () => !!team, can = p => isAdmin() || me.pages.includes(p), adminOnly = html => isAdmin() ? html : '';
+const isAdmin = () => !!team, can = p => isAdmin() || p === 'settings' || me.pages.includes(p), adminOnly = html => isAdmin() ? html : '';   // Settings stays open to every signed-in user; technicians only see the sync card there
 /* User changes that are not on GitHub yet are kept on this device, locked with the admin key. */
 const TEAM_KEY = 'arifpm-team', teamPending = () => team.changed !== master.team.changed;
 async function loadTeam() {
@@ -298,7 +298,7 @@ async function userDialog(id) {
   const old = team.users.find(u => u.id === id), u = old || { name: '', role: 'tech', pages: ['dashboard', 'record', 'machines'] }, self = old && id === me.id;
   const v = await ask(old ? `Edit ${u.name}` : 'Add user', `<div class="fields">${field('Name *', 'name', u.name, 'autocomplete="off"')}
     <div class="field"><label for="f_role">Access</label><select id="f_role" name="role"${self ? ' disabled' : ''}>${options([['tech', 'Technician'], ['admin', 'Super admin']], u.role)}</select>${self ? '<div class="help">You cannot change your own access.</div>' : ''}</div>
-    <fieldset class="full" id="pagebox"${u.role === 'admin' ? ' hidden' : ''}><legend>Pages this technician can open</legend>${Object.entries(PAGES).map(([k, l]) => `<label class="show"><input type="checkbox" name="p_${k}"${u.pages.includes(k) ? ' checked' : ''}> ${l}${k === 'settings' ? ' (backup and printed forms only)' : k === 'machines' ? ' (view only)' : ''}</label>`).join('')}</fieldset>
+    <fieldset class="full" id="pagebox"${u.role === 'admin' ? ' hidden' : ''}><legend>Pages this technician can open</legend>${Object.entries(PAGES).map(([k, l]) => `<label class="show"><input type="checkbox" name="p_${k}"${u.pages.includes(k) ? ' checked' : ''}> ${l}${k === 'settings' ? ' (sync and token only)' : k === 'machines' ? ' (view only)' : ''}</label>`).join('')}</fieldset>
     <div class="field full"><label for="f_newpw">${old ? 'New password' : 'Password *'}</label><div class="withbtn"><input id="f_newpw" name="newpw" value="${old ? '' : window.LOCK.newPassword()}" autocomplete="off" autocapitalize="off" spellcheck="false"${old ? ' placeholder="Leave empty to keep the current one"' : ''}><button type="button" class="button secondary" data-act="newPw">Create password</button></div><div class="help">At least 12 characters. A created password is the safest choice, because the locked file is public.</div></div></div>`, old ? 'Save user' : 'Add user', {
     check: async x => {
       const pw = x.newpw.trim(), role = x.role || u.role;
@@ -596,6 +596,7 @@ function settings() {
   const s = data.settings, count = f => data.machines.filter(m => !m.retired && f(m)).length;
   const ms = [...new Set(data.machines.map(m => m.model))].sort(), months = P.MONTHS.slice(0, 6).map((m, i) => [i, `${m} and ${P.MONTHS[i + 6]}`]);
   hero('Settings', `Signed in as ${e(me.name)}`);
+  if (!isAdmin()) return syncCard();   // technicians: add the sync token and sync only — no backup, printed forms or plan settings
   return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}</div></div>
   ${isAdmin() ? usersCard() + databaseCard() + syncCard() + publishCard() : syncCard()}
   <section class="card"><h2 class="section-title">Printed forms</h2><form id="co"><div class="fields">${field('Company name', 'company', s.company)}${field('Technicians', 'technicians', s.technicians.join(', '), '', 'Separate names with commas.')}</div><div class="actions after"><button class="button">Save</button></div></form></section>
