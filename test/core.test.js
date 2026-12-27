@@ -13,7 +13,7 @@ const make = () => { const d = P.emptyData(); P.mergeMachines(d, P.machinesFromC
 
 test('reads the database columns, mixed dates and page limits', () => {
   const { machines: m, skipped } = P.machinesFromCSV(csv);
-  assert.equal(m.length, 5); assert.equal(skipped[0].why, 'serial number repeated');
+  assert.equal(m.length, 5); assert.equal(skipped[0].why, 'Serial Number Repeated');
   assert.equal(m[0].expiry, '2026-01-10'); assert.equal(m[1].expiry, '2028-12-27'); assert.equal(m[1].pageLimit, 3e6);
   assert.equal(m[3].customer, 'Kilang C, JB');
   assert.deepEqual(P.parseContacts(m[0].contact), [{ name: 'Ali', phone: '0121112222' }, { name: 'Siti', phone: '01133334444' }]);
@@ -62,8 +62,8 @@ test('daily limit splits large sites', () => {
 });
 test('workbook is a zip', () => { const b = Buffer.concat(X.workbook([{ name: 'A', cols: [9], rows: [['H'], ['a & b']] }])); assert.equal(b.toString('latin1', 0, 2), 'PK'); });
 test('reads back its own Excel export format, picking the machine sheet', async () => {
-  const head = ['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial number', 'Warranty start', 'Warranty until', 'Warranty', 'Page limit', 'Contact', 'Phone'];
-  const b = Buffer.concat(X.workbook([{ name: 'Plan', cols: [9], rows: [['Customer', 'Model', 'Serial number'], ['Kedai A', 'L15180', 'S1']] },
+  const head = ['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone'];
+  const b = Buffer.concat(X.workbook([{ name: 'Plan', cols: [9], rows: [['Customer', 'Model', 'Serial Number'], ['Kedai A', 'L15180', 'S1']] },
     { name: 'Machines', cols: [9], rows: [head, [1, 'A & B <Co>', 'Selangor', 'Puchong', 'L15180', 'S1', { d: '2025-01-10' }, { d: '2027-01-09' }, 'Active', 3000000, 'Ali / Siti', '0121112222 / 01133334444']] }]));
   const { machines: [m] } = P.machinesFromSheets(await X.read(b));
   assert.deepEqual([m.customer, m.start, m.expiry, m.pageLimit], ['A & B <Co>', '2025-01-10', '2027-01-09', 3e6]);
@@ -187,7 +187,7 @@ test('checklist has the job-list items that were not already covered, without du
   assert.equal(new Set(keys).size, keys.length); assert.equal(new Set(labels).size, labels.length);
   ['exterior', 'paper', 'quality', 'supplies', 'headclean', 'alignment', 'noises', 'firmware', 'feedback', 'cssticker']
     .forEach(k => assert.ok(keys.includes(k), k));
-  assert.equal(P.TASKS.find(t => t[0] === 'exterior')[1], 'Clean the printer');
+  assert.equal(P.TASKS.find(t => t[0] === 'exterior')[1], 'Clean The Printer');
 });
 test('areas cover all Malaysian states and territories, and locate maps towns to them', () => {
   const names = P.AREAS.map(a => a.name);
