@@ -9,7 +9,7 @@ Record service visits for Epson office printers, plan 12 months of preventive ma
 
 ## Use it
 
-Open https://yamaharazef-hub.github.io/arifpm/ and enter your password. The site asks every time it opens or is refreshed.
+Open https://arerive.github.io/EpsonPM/ and enter your password. The site asks every time it opens or is refreshed.
 
 The password screen stops casual access. Visits and machines already loaded are kept unencrypted in the browser storage of that device, so also lock the device itself.
 
