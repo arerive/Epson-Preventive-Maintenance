@@ -1,6 +1,6 @@
 /* Locks the shared database so that each user opens it with their own password. Runs in the browser and in Node.
    password -> (PBKDF2) -> user key -> data key -> database. The data key is new at every save, so a removed user cannot open later versions.
-   Super admins also get the admin key, which opens the vault with every user key. That lets them save without knowing other passwords. */
+   Super Admins also get the admin key, which opens the vault with every user key. That lets them save without knowing other passwords. */
 (function (root) {
 'use strict';
 const ROUNDS = 600000, FORMAT = 'epson-pm-locked-2', subtle = () => globalThis.crypto && globalThis.crypto.subtle;
@@ -56,7 +56,7 @@ async function open(box, password) {
     let own; try { own = await dec(k, u.lock); } catch { continue; }
     return opened(box, u, own.key, await dec(own.key, u.key));
   }
-  throw new Error('Wrong password');
+  throw new Error('Wrong Password');
 }
 /* Like open(), but with a user key kept from an earlier open in this tab. Returns undefined when the key
    no longer opens this version (for example the password was changed and saved since). */

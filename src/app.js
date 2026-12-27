@@ -46,9 +46,9 @@ const visitLink = v => '#/visit/' + encodeURIComponent(v.key);
 const doneCount = v => v.jobs.filter(P.isDone).length;
 function visitPill(v) {
   const d = doneCount(v), open = v.jobs.filter(j => j.status === 'open').length;
-  if (!open) return d ? '<span class="pill ok">Done</span>' : v.jobs.some(j => j.status === 'done') ? '<span class="pill warn">Not completed</span>' : '<span class="pill">Skipped</span>';
-  if (v.date < now) return `<span class="pill late">${plural(P.daysBetween(v.date, now), 'day')} late</span>`;
-  return d ? `<span class="pill warn">${d} of ${v.jobs.length} done</span>` : '<span class="pill">Planned</span>';
+  if (!open) return d ? '<span class="pill ok">Done</span>' : v.jobs.some(j => j.status === 'done') ? '<span class="pill warn">Not Completed</span>' : '<span class="pill">Skipped</span>';
+  if (v.date < now) return `<span class="pill late">${plural(P.daysBetween(v.date, now), 'Day')} Late</span>`;
+  return d ? `<span class="pill warn">${d} Of ${v.jobs.length} Done</span>` : '<span class="pill">Planned</span>';
 }
 const models = ms => Object.entries(ms.reduce((a, m) => (a[m.model] = (a[m.model] || 0) + 1, a), {})).map(([k, n]) => n > 1 ? `${n} × ${k}` : k).join(', ');
 const contacts = ms => { const seen = new Set(); return ms.flatMap(m => P.parseContacts(m.contact)).filter(c => !seen.has(c.phone) && seen.add(c.phone)); };
@@ -88,7 +88,7 @@ const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/arerive/Ep
 const GH_REPO = 'arerive/EpsonPM', VISITS_DIR = 'data/visits', TOKEN_KEY = 'arifpm-gh-token';   // auto-sync storage in the repo (encrypted month files)
 const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
 let box = window.PM_BOX || null, unlocked = false, fetching;
-let master, me, team, sessionKey = null, syncedState = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, this tab's user key for Sync now, and the last auto-synced visits. In-memory only.
+let master, me, team, sessionKey = null, syncedState = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, this tab's user key for Sync Now, and the last auto-synced visits. In-memory only.
 if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); if (box.format !== window.LOCK.FORMAT) box = null; } catch { /* no copy yet */ }
 async function fetchBox() {
   if (!/^http/.test(location.protocol)) return;
@@ -98,7 +98,7 @@ async function fetchBox() {
   } catch { /* offline: use the copy */ }
 }
 const savedDay = iso => { const d = new Date(iso); return P.fmtDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`); };
-const showBox = '<label class="show"><input type="checkbox" data-in="show"> Show password</label>';
+const showBox = '<label class="show"><input type="checkbox" data-in="show"> Show Password</label>';
 /* Shown every time the page opens. Nothing else is drawn until the password opens the database. */
 function gate() {
   hero('Preventive Maintenance', 'Enter Your Password');
@@ -109,11 +109,11 @@ function gate() {
 async function unlock(f) {
   const b = f.querySelector('button'), err = t => { b.disabled = false; b.textContent = 'Open'; $('#pwerr').textContent = t; f.pw.focus(); };
   if (!f.pw.value.trim()) return err('Enter The Password.');
-  if (!window.LOCK.ready()) return err('This browser cannot open the locked database. Use a current version of Chrome, Edge or Safari.');
+  if (!window.LOCK.ready()) return err('This Browser Cannot Open The Locked Database. Use A Current Version Of Chrome, Edge Or Safari.');
   $('#pwerr').textContent = ''; b.disabled = true; b.textContent = 'Opening…';
   await fetching;
   if (!box) await (fetching = fetchBox());
-  if (!box) return err('The database could not be reached. Check your internet connection and try again.');
+  if (!box) return err('The Database Could Not Be Reached. Check Your Internet Connection And Try Again.');
   const tryOpen = () => window.LOCK.open(box, f.pw.value).catch(() => null), was = box.saved; let db = await tryOpen();
   if (!db) { await (fetching = fetchBox()); if (box.saved !== was) db = await tryOpen(); }   // the page may have been open since before an update
   if (!db) return err('Incorrect Password.');
@@ -127,25 +127,25 @@ async function applyDb(db) {
   sessionKey = db.key || sessionKey;
   if (!data.machines.length || box.saved > (data.dbSaved || '')) {
     const r = P.useShared(data, content, now); data.dbSaved = box.saved; save();
-    toast(r.added || r.updated || r.removed ? `${plural(content.machines.length, 'asset')} loaded from the database, visits synced` : `${plural(content.machines.length, 'asset')} loaded from the database`);
+    toast(r.added || r.updated || r.removed ? `${plural(content.machines.length, 'Asset')} Loaded From The Database, Visits Synced` : `${plural(content.machines.length, 'Asset')} Loaded From The Database`);
   } else { P.checkPending(data, content); save(); }
   ({ me, team } = db); master = content; if (team) await loadTeam();
 }
 /* Get the latest GitHub database and merge it, without asking for the password again. */
 async function syncNow() {
-  if (!/^http/.test(location.protocol)) return toast('Sync needs the website version, not the offline file');
-  toast('Checking for updates…');
+  if (!/^http/.test(location.protocol)) return toast('Sync Needs The Website Version, Not The Offline File');
+  toast('Checking For Updates…');
   const was = box && box.saved;
   await fetchBox();
   if (box && box.saved !== was && box.saved !== data.dbSaved) {
     let db; try { db = await window.LOCK.openKey(box, sessionKey); } catch { db = undefined; }
-    if (!db) return toast('Your password was changed. Close and sign in again to sync');
+    if (!db) return toast('Your Password Was Changed. Close And Sign In Again To Sync');
     await applyDb(db);
   }
   let note = '';
-  try { if (await syncVisits()) note = ' Visits synced too.'; else if (await ghToken() && !data.settings.syncKey) note = ' Visits auto-sync needs the super admin to Save to GitHub once.'; }
-  catch (err) { note = ' Visits auto-sync failed: ' + err.message; }
-  render(); toast('Synced with the shared database.' + note);
+  try { if (await syncVisits()) note = ' Visits Synced Too.'; else if (await ghToken() && !data.settings.syncKey) note = ' Visits auto-sync needs the super admin to Save To GitHub once.'; }
+  catch (err) { note = ' Visits Auto-Sync Failed: ' + err.message; }
+  render(); toast('Synced With The Shared Database.' + note);
 }
 
 /* ---------- Auto-sync of visits through the GitHub repo ---------- */
@@ -167,8 +167,8 @@ async function storeToken(t) {
 }
 async function saveToken(f) {
   const t = f.token.value.trim();
-  if (t.length < 10) return toast('Paste a valid GitHub token');
-  await storeToken(t); f.reset(); render(); toast('Sync token saved on this device'); maybeSyncVisits();
+  if (t.length < 10) return toast('Paste A Valid GitHub Token');
+  await storeToken(t); f.reset(); render(); toast('Sync Token Saved On This Device'); maybeSyncVisits();
 }
 async function ghFetch(path, token, opts = {}) {
   return fetch(`https://api.github.com/repos/${GH_REPO}/contents/${path}`, { ...opts, headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opts.headers || {}) } });
@@ -230,21 +230,21 @@ async function syncVisits() {
         const r = remote.get(month), mine = local.get(month) || [];
         if (r && sameSet(mine, r.jobs, j => j.id, j => JSON.stringify(j))) continue;
         const payload = await window.LOCK.enc(data.settings.syncKey, { jobs: mine });
-        try { await ghWriteFile(`${VISITS_DIR}/${month}.json`, visitsFile(payload), `Sync PM visits ${month}`, token, r && r.sha); }
+        try { await ghWriteFile(`${VISITS_DIR}/${month}.json`, visitsFile(payload), `Sync PM Visits ${month}`, token, r && r.sha); }
         catch (e) { if (e.status === 409 || e.status === 422) { conflict = true; break; } throw e; }
       }
       if (conflict) continue;
       const delRemote = remote.get('deleted');
       if (!sameSet(data.tombstones || [], delRemote ? delRemote.deleted : [], t => t.id, t => t.at)) {
         const payload = await window.LOCK.enc(data.settings.syncKey, { deleted: data.tombstones || [] });
-        try { await ghWriteFile(`${VISITS_DIR}/deleted.json`, visitsFile(payload), 'Sync PM deleted visits', token, delRemote && delRemote.sha); }
+        try { await ghWriteFile(`${VISITS_DIR}/deleted.json`, visitsFile(payload), 'Sync PM Deleted Visits', token, delRemote && delRemote.sha); }
         catch (e) { if (e.status === 409 || e.status === 422) continue; throw e; }
       }
       rememberSynced(P.visitJobs(data), data.tombstones || []);
       data.lastVisitSync = new Date().toISOString(); save();
       return true;
     }
-    throw new Error('visits keep changing on GitHub, tap Sync now again');
+    throw new Error('Visits Keep Changing On GitHub, Tap Sync Now Again');
   })();
   try { return await syncing; } finally { syncing = null; }
 }
@@ -252,7 +252,7 @@ async function syncVisits() {
 function maybeSyncVisits() {
   if (!/^http/.test(location.protocol)) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => { syncVisits().then(ok => { if (ok) render(); }).catch(err => toast('Auto-sync failed: ' + err.message)); }, 800);
+  syncTimer = setTimeout(() => { syncVisits().then(ok => { if (ok) render(); }).catch(err => toast('Auto-Sync Failed: ' + err.message)); }, 800);
 }
 async function lockFile(f) {
   const b = f.querySelector('button'); b.disabled = true;
@@ -265,22 +265,22 @@ async function lockFile(f) {
       data.dbSaved = sealed.saved;
       master = { ...content, team: { changed: team.changed, users: team.users.map(({ id, name, role, pages }) => ({ id, name, role, pages })) } };
       P.checkPending(data, master); rememberSynced(P.visitJobs(data), data.tombstones || []); save();
-      b.disabled = false; render(); return toast('Database saved to GitHub directly. Devices will sync');
-    } catch (err) { toast('Direct save failed (' + err.message + '). Downloading the file instead'); }
+      b.disabled = false; render(); return toast('Database Saved To GitHub Directly. Devices Will Sync');
+    } catch (err) { toast('Direct Save Failed (' + err.message + '). Downloading The File Instead'); }
   }
   b.disabled = false;
-  download('database.json', [text], 'application/json'); toast('Locked file downloaded. Now upload it to GitHub');
+  download('database.json', [text], 'application/json'); toast('Locked File Downloaded. Now Upload It To GitHub');
 }
 
-// ---------- Users and page access ----------
-const PAGES = { dashboard: 'Dashboard', record: 'Record visit', machines: 'Machines', settings: 'Settings' };
+// ---------- Users And Page Access ----------
+const PAGES = { dashboard: 'Dashboard', record: 'Record Visit', machines: 'Machines', settings: 'Settings' };
 const isAdmin = () => !!team, can = p => isAdmin() || p === 'settings' || me.pages.includes(p), adminOnly = html => isAdmin() ? html : '';   // Settings stays open to every signed-in user; technicians only see the sync card there
 /* User changes that are not on GitHub yet are kept on this device, locked with the admin key. */
 const TEAM_KEY = 'arifpm-team', teamPending = () => team.changed !== master.team.changed;
 async function loadTeam() {
   let d; try { d = await window.LOCK.dec(team.adminKey, JSON.parse(localStorage.getItem(TEAM_KEY))); } catch { return; }
   if (d.changed === master.team.changed) return;
-  if (d.seen.includes(master.team.changed)) team = d; else toast('User changes on this device were replaced by newer ones from GitHub');
+  if (d.seen.includes(master.team.changed)) team = d; else toast('User Changes On This Device Were Replaced By Newer Ones From GitHub');
 }
 async function saveTeam(users) {
   team = { ...team, users, seen: [...(team.seen || []), team.changed], changed: new Date().toISOString() };
@@ -292,31 +292,31 @@ function limitLinks() {
   document.querySelectorAll('#view a[href^="#/"], #sub a[href^="#/"]').forEach(a => { if (can(tabOf(page(a.getAttribute('href'))))) return; if (a.matches('.button, .small')) a.remove(); else a.removeAttribute('href'); });
 }
 function usersCard() {
-  return `<section class="card" id="users"><div class="card-head"><h2>Users and page access</h2><button class="button" data-act="addUser">Add user</button></div>
-    <p class="muted">Each user has their own password. It decides which pages they can open.</p>${teamPending() ? '<p class="after"><span class="pill warn">Not on GitHub yet</span> <span class="small muted">These changes start working after you save to GitHub below.</span></p>' : ''}
-    ${team.users.map(u => `<div class="record"><span><strong>${e(u.name)}${u.id === me.id ? ' (you)' : ''}</strong><small>${u.role === 'admin' ? 'Super admin · All pages' : `Technician · ${Object.keys(PAGES).filter(p => u.pages.includes(p)).map(p => PAGES[p]).join(', ')}`}</small></span><span class="actions"><button class="button secondary" data-act="editUser" data-k="${e(u.id)}" aria-label="Edit ${e(u.name)}">Edit</button>${u.id === me.id ? '' : `<button class="button danger" data-act="dropUser" data-k="${e(u.id)}" aria-label="Remove ${e(u.name)}">Remove</button>`}</span></div>`).join('')}</section>`;
+  return `<section class="card" id="users"><div class="card-head"><h2>Users And Page Access</h2><button class="button" data-act="addUser">Add User</button></div>
+    <p class="muted">Each User Has Their Own Password. It Decides Which Pages They Can Open.</p>${teamPending() ? '<p class="after"><span class="pill warn">Not On GitHub Yet</span> <span class="small muted">These Changes Start Working After You Save To GitHub Below.</span></p>' : ''}
+    ${team.users.map(u => `<div class="record"><span><strong>${e(u.name)}${u.id === me.id ? ' (You)' : ''}</strong><small>${u.role === 'admin' ? 'Super Admin · All Pages' : `Technician · ${Object.keys(PAGES).filter(p => u.pages.includes(p)).map(p => PAGES[p]).join(', ')}`}</small></span><span class="actions"><button class="button secondary" data-act="editUser" data-k="${e(u.id)}" aria-label="Edit ${e(u.name)}">Edit</button>${u.id === me.id ? '' : `<button class="button danger" data-act="dropUser" data-k="${e(u.id)}" aria-label="Remove ${e(u.name)}">Remove</button>`}</span></div>`).join('')}</section>`;
 }
 async function userDialog(id) {
   const old = team.users.find(u => u.id === id), u = old || { name: '', role: 'tech', pages: ['dashboard', 'record', 'machines'] }, self = old && id === me.id;
-  const v = await ask(old ? `Edit ${u.name}` : 'Add user', `<div class="fields">${field('Name *', 'name', u.name, 'autocomplete="off"')}
-    <div class="field"><label for="f_role">Access</label><select id="f_role" name="role"${self ? ' disabled' : ''}>${options([['tech', 'Technician'], ['admin', 'Super admin']], u.role)}</select>${self ? '<div class="help">You cannot change your own access.</div>' : ''}</div>
-    <fieldset class="full" id="pagebox"${u.role === 'admin' ? ' hidden' : ''}><legend>Pages this technician can open</legend>${Object.entries(PAGES).map(([k, l]) => `<label class="show"><input type="checkbox" name="p_${k}"${u.pages.includes(k) ? ' checked' : ''}> ${l}${k === 'settings' ? ' (sync and token only)' : k === 'machines' ? ' (view only)' : ''}</label>`).join('')}</fieldset>
-    <div class="field full"><label for="f_newpw">${old ? 'New password' : 'Password *'}</label><div class="withbtn"><input id="f_newpw" name="newpw" value="${old ? '' : window.LOCK.newPassword()}" autocomplete="off" autocapitalize="off" spellcheck="false"${old ? ' placeholder="Leave empty to keep the current one"' : ''}><button type="button" class="button secondary" data-act="newPw">Create password</button></div><div class="help">At least 12 characters. A created password is the safest choice, because the locked file is public.</div></div></div>`, old ? 'Save user' : 'Add user', {
+  const v = await ask(old ? `Edit ${u.name}` : 'Add User', `<div class="fields">${field('Name *', 'name', u.name, 'autocomplete="off"')}
+    <div class="field"><label for="f_role">Access</label><select id="f_role" name="role"${self ? ' disabled' : ''}>${options([['tech', 'Technician'], ['admin', 'Super Admin']], u.role)}</select>${self ? '<div class="help">You Cannot Change Your Own Access.</div>' : ''}</div>
+    <fieldset class="full" id="pagebox"${u.role === 'admin' ? ' hidden' : ''}><legend>Pages This Technician Can Open</legend>${Object.entries(PAGES).map(([k, l]) => `<label class="show"><input type="checkbox" name="p_${k}"${u.pages.includes(k) ? ' checked' : ''}> ${l}${k === 'settings' ? ' (sync and token only)' : k === 'machines' ? ' (view only)' : ''}</label>`).join('')}</fieldset>
+    <div class="field full"><label for="f_newpw">${old ? 'New Password' : 'Password *'}</label><div class="withbtn"><input id="f_newpw" name="newpw" value="${old ? '' : window.LOCK.newPassword()}" autocomplete="off" autocapitalize="off" spellcheck="false"${old ? ' placeholder="Leave Empty To Keep The Current One"' : ''}><button type="button" class="button secondary" data-act="newPw">Create Password</button></div><div class="help">At Least 12 Characters. A Created Password Is The Safest Choice, Because The Locked File Is Public.</div></div></div>`, old ? 'Save user' : 'Add User', {
     check: async x => {
       const pw = x.newpw.trim(), role = x.role || u.role;
-      if (!x.name.trim()) return 'Enter a name.';
-      if (team.users.some(y => y.id !== id && y.name.toLowerCase() === x.name.trim().toLowerCase())) return 'Another user already has this name.';
-      if (role === 'tech' && !Object.keys(PAGES).some(p => x['p_' + p])) return 'Choose at least one page.';
-      if ((!old || pw) && pw.length < 12) return 'Use at least 12 characters for the password.';
-      if (pw) { const o = await window.LOCK.owner(team, pw); if (o && o.id !== id) return 'Another user already has this password. Create a different one.'; }
+      if (!x.name.trim()) return 'Enter A Name.';
+      if (team.users.some(y => y.id !== id && y.name.toLowerCase() === x.name.trim().toLowerCase())) return 'Another User Already Has This Name.';
+      if (role === 'tech' && !Object.keys(PAGES).some(p => x['p_' + p])) return 'Choose At Least One Page.';
+      if ((!old || pw) && pw.length < 12) return 'Use At Least 12 Characters For The Password.';
+      if (pw) { const o = await window.LOCK.owner(team, pw); if (o && o.id !== id) return 'Another User Already Has This Password. Create A Different One.'; }
       return '';
     } });
   if (!v) return;
   const pw = v.newpw.trim(), role = v.role || u.role, out = { ...u, id: id || crypto.randomUUID().slice(0, 8), name: v.name.trim(), role, pages: role === 'admin' ? [] : Object.keys(PAGES).filter(p => v['p_' + p]) };
   if (pw) await window.LOCK.setPassword(team, out, pw);
   await saveTeam(old ? team.users.map(x => x.id === id ? out : x) : [...team.users, out]); render();
-  if (!pw) return toast('User saved');
-  await ask(`Password for ${out.name}`, `<p>Write it down or copy it now. It is not shown again.</p><p class="pw" id="pwshow">${e(pw)}</p><p class="muted">It starts working after you save to GitHub.${old ? ' Until then the old password still works.' : ''}</p>`, 'Copy and close', { cancel: 'Close', check: async () => { try { await navigator.clipboard.writeText(pw); toast('Password copied'); return ''; } catch { getSelection().selectAllChildren($('#pwshow')); return 'Copying is blocked here. The password is selected, so copy it by hand, then choose Close.'; } } });
+  if (!pw) return toast('User Saved');
+  await ask(`Password For ${out.name}`, `<p>Write It Down Or Copy It Now. It Is Not Shown Again.</p><p class="pw" id="pwshow">${e(pw)}</p><p class="muted">It Starts Working After You Save To GitHub.${old ? ' Until Then The Old Password Still Works.' : ''}</p>`, 'Copy and close', { Cancel: 'Close', check: async () => { try { await navigator.clipboard.writeText(pw); toast('Password Copied'); return ''; } catch { getSelection().selectAllChildren($('#pwshow')); return 'Copying is blocked here. The password is selected, so copy it by hand, then choose Close.'; } } });
 }
 
 // ---------- Dashboard (home page) ----------
@@ -325,23 +325,23 @@ function dashboard() {
   const all = pool('all'), y = Math.floor(firstMonth() / 12), info = pool('info'), last = saved().slice(0, 5);
   const inYear = data.jobs.filter(j => !j.extra && j.status !== 'skipped' && +j.date.slice(0, 4) === y && mach(j.machineId)), done = inYear.filter(P.isDone).length, pct = inYear.length ? Math.round(done / inYear.length * 100) : 0;
   const byModel = Object.entries(all.reduce((a, m) => (a[m.model] = (a[m.model] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]), most = byModel[0] ? byModel[0][1] : 1;
-  const war = [['active', 'Active'], ['soon', 'Ending in 90 days'], ['expired', 'Expired'], ['unknown', 'No date']].map(([k, l]) => [k, l, all.filter(m => P.warranty(m, now).key === k).length]).filter(x => x[2]);
-  hero('Dashboard', `${P.fmtDay(now)} · Signed in as ${e(me.name)}`);
-  return `<div class="bar"><div><strong>${plural(all.length, 'asset')} loaded</strong><small>Synced with the shared database${data.dbSaved ? ` · ${savedDay(data.dbSaved)}` : ''}.</small></div><div class="bar-actions"><button class="button secondary" data-act="syncNow">Sync now</button><button class="button secondary" data-act="excel">Export to Excel</button><a class="button" href="#/record">Record visit</a></div></div>
-  <section class="card progress"><div class="card-head"><h2>PM completed in ${y}</h2><span class="help">${pct}% of the year plan</span></div><b>${done}<em> / ${inYear.length}</em></b><div class="track" aria-hidden="true"><i style="width:${pct}%"></i></div></section>
-  <div class="halves"><section class="card"><div class="card-head"><h2>Machines by model</h2><a class="small" href="#/machines/all">All machines</a></div><dl class="bars">${byModel.map(([m, n]) => `<div><dt>${e(m)}</dt><dd><i style="width:${(n / most * 100).toFixed(1)}%"></i></dd><dd>${n}</dd></div>`).join('')}</dl></section>
+  const war = [['active', 'Active'], ['soon', 'Ending In 90 Days'], ['expired', 'Expired'], ['unknown', 'No Date']].map(([k, l]) => [k, l, all.filter(m => P.warranty(m, now).key === k).length]).filter(x => x[2]);
+  hero('Dashboard', `${P.fmtDay(now)} · Signed In As ${e(me.name)}`);
+  return `<div class="bar"><div><strong>${plural(all.length, 'Asset')} Loaded</strong><small>Synced With The Shared Database${data.dbSaved ? ` · ${savedDay(data.dbSaved)}` : ''}.</small></div><div class="bar-actions"><button class="button secondary" data-act="syncNow">Sync Now</button><button class="button secondary" data-act="excel">Export To Excel</button><a class="button" href="#/record">Record Visit</a></div></div>
+  <section class="card progress"><div class="card-head"><h2>PM Completed In ${y}</h2><span class="help">${pct}% Of The Year Plan</span></div><b>${done}<em> / ${inYear.length}</em></b><div class="track" aria-hidden="true"><i style="width:${pct}%"></i></div></section>
+  <div class="halves"><section class="card"><div class="card-head"><h2>Machines By Model</h2><a class="small" href="#/machines/all">All Machines</a></div><dl class="bars">${byModel.map(([m, n]) => `<div><dt>${e(m)}</dt><dd><i style="width:${(n / most * 100).toFixed(1)}%"></i></dd><dd>${n}</dd></div>`).join('')}</dl></section>
   <div class="stack"><section class="card"><div class="card-head"><h2>Warranty</h2></div><div class="split" aria-hidden="true">${war.map(([k, , n]) => `<i class="${k}" style="flex:${n}"></i>`).join('')}</div>${war.map(([k, l, n]) => `<a class="wrow" href="#/machines/${k}"><i class="${k}"></i><span>${l}</span><b>${n}</b></a>`).join('')}</section>
-  ${info.length ? `<section class="card"><div class="card-head"><h2>Needs attention</h2></div>${recordRow('#/machines/info', `${plural(info.length, 'machine')} with missing details`, 'Warranty date or contact number', '<span class="pill warn">Incomplete</span>')}</section>` : ''}</div></div>
-  ${last.length ? `<section class="card"><div class="card-head"><h2>Latest saved visits</h2><a class="small" href="#/record">All saved visits</a></div>${last.map(savedRow).join('')}</section>` : ''}`;
+  ${info.length ? `<section class="card"><div class="card-head"><h2>Needs Attention</h2></div>${recordRow('#/machines/info', `${plural(info.length, 'Machine')} With Missing Details`, 'Warranty Date Or Contact Number', '<span class="pill warn">Incomplete</span>')}</section>` : ''}</div></div>
+  ${last.length ? `<section class="card"><div class="card-head"><h2>Latest Saved Visits</h2><a class="small" href="#/record">All Saved Visits</a></div>${last.map(savedRow).join('')}</section>` : ''}`;
 }
 
-// ---------- Record visit ----------
-let formJob = '';   // planned PM or saved visit the form was opened for
+// ---------- Record Visit ----------
+let formJob = '';   // planned PM or Saved Visit the form was opened for
 let showAll = false, formSign = '', formTechSign = '';   // customer and technician signatures drawn on the pads, kept with the form until submit
-let assetModel = '';   // model filter in Record visit ('' = all models)
-const TECHNICIANS = ['Arif', 'Domo', 'Syahmi', 'Hafizi', 'Azwan'];   // choices in the Record visit dropdown
+let assetModel = '';   // model filter in Record Visit ('' = all models)
+const TECHNICIANS = ['Arif', 'Domo', 'Syahmi', 'Hafizi', 'Azwan'];   // choices in the Record Visit dropdown
 const blank = () => ({ tasks: {}, pages: '', result: '', parts: '', notes: '', tech: '', techSign: '', rep: '', custSign: '', doneOn: now });
-const RESULT_PILL = { ok: ['ok', 'Completed'], follow: ['warn', 'Follow-up required'], unable: ['warn', 'Unable to complete'] };
+const RESULT_PILL = { ok: ['ok', 'Completed'], follow: ['warn', 'Follow-Up Required'], unable: ['warn', 'Unable To Complete'] };
 const resultPill = j => `<span class="pill ${RESULT_PILL[j.report.result][0]}">${RESULT_PILL[j.report.result][1]}</span>`;
 function record(arg) {
   const j = arg && job(arg), m = mach(j ? j.machineId : arg), n = data.machines.filter(x => !x.retired).length, edit = j && j.status === 'done';
@@ -352,49 +352,49 @@ function record(arg) {
   if (r.tech && !techs.includes(r.tech)) techs.push(r.tech);
   const models = [...new Set(data.machines.filter(x => !x.retired && x.model).map(x => x.model))].sort();
   const assets = data.machines.filter(x => (!x.retired || x === m) && (!assetModel || x.model === assetModel || x === m));   // the opened asset always stays in the list
-  hero('Preventive maintenance', 'Record a service visit against an asset in the Epson equipment database.');
-  return `<div class="bar"><div><strong>${n ? `${plural(n, 'asset')} loaded` : 'Connect the asset database'}</strong><small>${n ? 'Stored in this browser. Nothing is uploaded.' : 'Choose Database Epson.xlsx. It is read in this browser and is not uploaded.'}</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}<button class="button secondary" data-act="excel"${n ? '' : ' disabled'}>Export to Excel</button></div></div>
+  hero('Preventive Maintenance', 'Record A Service Visit Against An Asset In The Epson Equipment Database.');
+  return `<div class="bar"><div><strong>${n ? `${plural(n, 'Asset')} Loaded` : 'Connect The Asset Database'}</strong><small>${n ? 'Stored In This Browser. Nothing Is Uploaded.' : 'Choose Database Epson.xlsx. It Is Read In This Browser And Is Not Uploaded.'}</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="import">Choose Workbook</button>')}<button class="button secondary" data-act="excel"${n ? '' : ' disabled'}>Export To Excel</button></div></div>
   <form id="pm" class="grid" novalidate><section class="card">
     <h2 class="section-title"><span class="step">01</span> Asset &amp; visit</h2>
     <div class="fields">
-      <div class="field"><label for="assetmodel">Filter by model</label><select id="assetmodel" name="assetmodel">${options([['', 'All models'], ...models], assetModel)}</select></div>
-      <div class="field full"><label for="asset">Find asset by customer, location, model or serial number *</label><select id="asset" name="asset"${n && !edit ? '' : ' disabled'}>${n ? options([['', assets.length ? 'Search and select an asset' : 'No assets for this model'], ...assets.map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '') : '<option value="">Choose workbook first</option>'}</select><div class="help">Select a matching asset to fill its database details. Use the model filter to narrow the list.</div></div>
-      ${field('Maintenance date *', 'doneOn', r.doneOn, `type="date" min="${minDate}" max="${maxDate}"`)}
-      <div class="field"><label for="f_tech">Technician *</label><select id="f_tech" name="tech">${options([['', 'Select technician'], ...techs], r.tech)}</select></div>
-      ${field('Page counter / meter', 'pages', r.pages, 'type="number" min="0" inputmode="numeric" placeholder="Current reading"')}
+      <div class="field"><label for="assetmodel">Filter By Model</label><select id="assetmodel" name="assetmodel">${options([['', 'All Models'], ...models], assetModel)}</select></div>
+      <div class="field full"><label for="asset">Find Asset By Customer, Location, Model Or Serial Number *</label><select id="asset" name="asset"${n && !edit ? '' : ' disabled'}>${n ? options([['', assets.length ? 'Search And Select An Asset' : 'No Assets For This Model'], ...assets.map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '') : '<option value="">Choose Workbook First</option>'}</select><div class="help">Select A Matching Asset To Fill Its Database Details. Use The Model Filter To Narrow The List.</div></div>
+      ${field('Maintenance Date *', 'doneOn', r.doneOn, `type="date" min="${minDate}" max="${maxDate}"`)}
+      <div class="field"><label for="f_tech">Technician *</label><select id="f_tech" name="tech">${options([['', 'Select Technician'], ...techs], r.tech)}</select></div>
+      ${field('Page Counter / Meter', 'pages', r.pages, 'type="number" min="0" inputmode="numeric" placeholder="Current Reading"')}
     </div>
     <div id="summary">${m ? assetSummary(m) : ''}</div>
-    <h2 class="section-title next"><span class="step">02</span> Maintenance checklist</h2>
+    <h2 class="section-title next"><span class="step">02</span> Maintenance Checklist</h2>
     <div class="checklist">${P.TASKS.map(([k, t]) => `<div class="check" data-k="${k}"><label><input type="checkbox" name="t_${k}"${r.tasks[k] ? ' checked' : ''}><span>${t}</span></label><select name="s_${k}" aria-label="Result: ${t}">${options(Object.entries(P.TASK_RESULT), r.tasks[k] || 'done')}</select></div>`).join('')}</div>
     <div class="fields after">
-      <div class="field"><label for="f_result">Overall result *</label><select id="f_result" name="result">${options([['', 'Select result'], ...Object.entries(P.RESULTS)], r.result)}</select></div>
-      ${field('Parts / consumables used', 'parts', r.parts, 'placeholder="Part, quantity or none"')}
-      <div class="field full"><label for="f_notes">Findings and follow-up notes</label><textarea id="f_notes" name="notes" placeholder="Record faults found, recommendations or next steps">${e(r.notes)}</textarea></div>
+      <div class="field"><label for="f_result">Overall Result *</label><select id="f_result" name="result">${options([['', 'Select Result'], ...Object.entries(P.RESULTS)], r.result)}</select></div>
+      ${field('Parts / Consumables Used', 'parts', r.parts, 'placeholder="Part, Quantity Or None"')}
+      <div class="field full"><label for="f_notes">Findings And Follow-Up Notes</label><textarea id="f_notes" name="notes" placeholder="Record Faults Found, Recommendations Or Next Steps">${e(r.notes)}</textarea></div>
     </div>
     <h2 class="section-title next"><span class="step">03</span> Signatures</h2>
     <div class="fields after">
-      <div class="field full"><label>Technician signature</label><div class="signbox"><canvas id="techsignpad" width="720" height="260" aria-label="Technician signature pad"></canvas></div><div class="help">Technician signs here after completing the checklist. Optional.</div><div class="actions after"><button type="button" class="button secondary" id="techsignclear">Clear signature</button></div></div>
-      ${field('Customer representative name', 'rep', r.rep || '', 'placeholder="Name of person who received the service"')}
-      <div class="field full"><label>Customer signature</label><div class="signbox"><canvas id="signpad" width="720" height="260" aria-label="Customer signature pad"></canvas></div><div class="help">Ask the customer to sign on this device. Optional — leave blank if the customer cannot sign.</div><div class="actions after"><button type="button" class="button secondary" id="signclear">Clear signature</button></div></div>
+      <div class="field full"><label>Technician Signature</label><div class="signbox"><canvas id="techsignpad" width="720" height="260" aria-label="Technician Signature Pad"></canvas></div><div class="help">Technician Signs Here After Completing The Checklist. Optional.</div><div class="actions after"><button type="button" class="button secondary" id="techsignclear">Clear Signature</button></div></div>
+      ${field('Customer Representative Name', 'rep', r.rep || '', 'placeholder="Name Of Person Who Received The Service"')}
+      <div class="field full"><label>Customer Signature</label><div class="signbox"><canvas id="signpad" width="720" height="260" aria-label="Customer Signature Pad"></canvas></div><div class="help">Ask The Customer To Sign On This Device. Optional — Leave Blank If The Customer Cannot Sign.</div><div class="actions after"><button type="button" class="button secondary" id="signclear">Clear Signature</button></div></div>
     </div></section>
-    <aside class="card side"><h2 class="section-title">Visit summary</h2>
-      <div class="stat"><span>Assets loaded</span><b>${n || '—'}</b></div>
-      <div class="stat"><span>Checklist marked</span><b id="marked">${Object.keys(r.tasks).length} / ${P.TASKS.length}</b></div>
-      <div class="stat"><span>Saved visits</span><b>${saved().length}</b></div>
-      <span class="pill ${n ? 'ok' : ''}">${edit ? 'Editing a saved visit' : n ? 'Workbook ready' : 'No workbook selected'}</span>
+    <aside class="card side"><h2 class="section-title">Visit Summary</h2>
+      <div class="stat"><span>Assets Loaded</span><b>${n || '—'}</b></div>
+      <div class="stat"><span>Checklist Marked</span><b id="marked">${Object.keys(r.tasks).length} / ${P.TASKS.length}</b></div>
+      <div class="stat"><span>Saved Visits</span><b>${saved().length}</b></div>
+      <span class="pill ${n ? 'ok' : ''}">${edit ? 'Editing a Saved Visit' : n ? 'Workbook ready' : 'No workbook selected'}</span>
       <p class="err" role="alert" id="pmerr" hidden></p>
       <button class="button"${n ? '' : ' disabled'}>${edit ? 'Save changes' : 'Submit maintenance record'}</button>
-      <div class="note">Saved in this browser. Use “Send my visits to super admin” below so the super admin receives them too.</div></aside></form>
+      <div class="note">Saved In This Browser. Use “Send My Visits To Super Admin” Below So The Super Admin Receives Them Too.</div></aside></form>
   ${savedCard()}`;
 }
 const savedRow = j => { const m = mach(j.machineId); return recordRow('#/job/' + encodeURIComponent(j.id), `${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}`, `${P.fmtDate(j.doneOn)} · ${e(j.report.tech)} · ${P.RESULTS[j.report.result]}`, resultPill(j)); };
 function savedCard() {
   const js = saved(), list = showAll ? js : js.slice(0, 12);
-  return `<section class="card" id="saved"><div class="card-head"><h2>Saved visits</h2><span class="help">Stored in this browser</span></div>${list.length ? list.map(savedRow).join('') : '<div class="empty">No visits saved yet. Select an asset and record the service checklist.</div>'}${js.length ? `<div class="actions after"><button class="button secondary" data-act="exportVisits">Send my visits to super admin</button></div>` : ''}${js.length > list.length ? `<div class="actions after"><button class="button secondary" data-act="showAll">Show all ${js.length} visits</button></div>` : ''}</section>`;
+  return `<section class="card" id="saved"><div class="card-head"><h2>Saved Visits</h2><span class="help">Stored In This Browser</span></div>${list.length ? list.map(savedRow).join('') : '<div class="empty">No Visits Saved Yet. Select An Asset And Record The Service Checklist.</div>'}${js.length ? `<div class="actions after"><button class="button secondary" data-act="exportVisits">Send My Visits To Super Admin</button></div>` : ''}${js.length > list.length ? `<div class="actions after"><button class="button secondary" data-act="showAll">Show all ${js.length} visits</button></div>` : ''}</section>`;
 }
 function assetSummary(m) {
   const next = nextOpen(m.id);
-  return facts([['Customer', e(m.customer)], ['Region', e(m.region)], ['Location', e(m.location)], ['Model', e(m.model)], ['Serial number', e(m.serial)], ['Warranty expiry', `${P.fmtDate(m.expiry) || 'No date'} ${warrantyPill(m)}`], ['Contact', e(m.contact)], ['Next planned PM', next ? P.fmtDate(next.date) : 'None']]);
+  return facts([['Customer', e(m.customer)], ['Region', e(m.region)], ['Location', e(m.location)], ['Model', e(m.model)], ['Serial Number', e(m.serial)], ['Warranty Expiry', `${P.fmtDate(m.expiry) || 'No Date'} ${warrantyPill(m)}`], ['Contact', e(m.contact)], ['Next Planned PM', next ? P.fmtDate(next.date) : 'None']]);
 }
 function readForm(f) {
   const v = Object.fromEntries(new FormData(f)), tasks = {};
@@ -411,7 +411,7 @@ function draft() {
   if (hasWork(r)) data.drafts[id] = r; else delete data.drafts[id];
   save();
 }
-/* Each pad exports a small JPEG on a white ground, so it stays light in the saved visit and prints/PDFs cleanly. */
+/* Each pad exports a small JPEG on a white ground, so it stays light in the Saved Visit and prints/PDFs cleanly. */
 function captureSign(cv) {
   const t = document.createElement('canvas'); t.width = cv.width; t.height = cv.height;
   const x = t.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, t.width, t.height); x.drawImage(cv, 0, 0);
@@ -427,7 +427,7 @@ function wirePad(cvId, clearId, initial, set) {
   cv.addEventListener('pointermove', ev => { if (!down) return; const p = pos(ev); ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); last = p; });
   const end = () => { if (!down) return; down = false; set(captureSign(cv)); draft(); };
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
-  const clear = $(clearId); if (clear) clear.onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); set(''); draft(); toast('Signature cleared'); };
+  const clear = $(clearId); if (clear) clear.onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); set(''); draft(); toast('Signature Cleared'); };
 }
 function initSignpad() {
   wirePad('#techsignpad', '#techsignclear', formTechSign, v => { formTechSign = v; });
@@ -448,15 +448,15 @@ function refreshAssetOptions() {
   const sel = $('#asset'); if (!sel) return;
   const j = formJob && job(formJob), m = (j && mach(j.machineId)) || (sel.value && mach(sel.value));
   const list = data.machines.filter(x => (!x.retired || x === m) && (!assetModel || x.model === assetModel || x === m));
-  sel.innerHTML = options([['', list.length ? 'Search and select an asset' : 'No assets for this model'], ...list.map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '');
+  sel.innerHTML = options([['', list.length ? 'Search And Select An Asset' : 'No Assets For This Model'], ...list.map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '');
 }
 function submit(f) {
   const r = readForm(f), id = f.asset.value || (editing() ? job(formJob).machineId : ''), m = mach(id), miss = r.result === 'unable' ? [] : P.TASKS.map(t => t[0]).filter(k => !r.tasks[k]);
   const prev = m && jobsOf(id).filter(j => j.status === 'done' && j.id !== formJob && j.report.pages && j.doneOn <= r.doneOn).sort((a, b) => b.doneOn.localeCompare(a.doneOn))[0];
-  const [msg, el] = !m ? ['Select an asset first.', 'asset'] : !r.doneOn ? ['Enter the maintenance date.', 'doneOn'] : r.doneOn > maxDate ? ['Enter the maintenance date. It cannot be more than 5 years ahead.', 'doneOn'] : !r.tech ? ['Select the technician.', 'tech']
-    : r.pages && prev && +r.pages < +prev.report.pages ? [`The page counter was ${num(prev.report.pages)} on ${P.fmtDate(prev.doneOn)}. It cannot be lower now.`, 'pages']
-    : !r.result ? ['Select the overall result.', 'result'] : miss.length ? [`Tick the ${plural(miss.length, 'task')} marked in red. Use N/A if a task does not apply.`, 't_' + miss[0]]
-    : !r.notes && (r.result !== 'ok' || Object.values(r.tasks).includes('issue')) ? ['Describe the issue in Findings and follow-up notes.', 'notes'] : [];
+  const [msg, el] = !m ? ['Select An Asset First.', 'asset'] : !r.doneOn ? ['Enter The Maintenance Date.', 'doneOn'] : r.doneOn > maxDate ? ['Enter The Maintenance Date. It Cannot Be More Than 5 Years Ahead.', 'doneOn'] : !r.tech ? ['Select The Technician.', 'tech']
+    : r.pages && prev && +r.pages < +prev.report.pages ? [`The Page Counter Was ${num(prev.report.pages)} on ${P.fmtDate(prev.doneOn)}. It Cannot Be Lower Now.`, 'pages']
+    : !r.result ? ['Select The Overall Result.', 'result'] : miss.length ? [`Tick The ${plural(miss.length, 'Task')} Marked In Red. Use N/A If A Task Does Not Apply.`, 't_' + miss[0]]
+    : !r.notes && (r.result !== 'ok' || Object.values(r.tasks).includes('issue')) ? ['Describe The Issue In Findings And Follow-Up Notes.', 'notes'] : [];
   f.querySelectorAll('.check').forEach(x => x.classList.toggle('miss', el === 't_' + miss[0] && miss.includes(x.dataset.k)));
   $('#pmerr').hidden = !msg; $('#pmerr').textContent = msg || '';
   if (msg) { f.elements[el].focus(); f.elements[el].scrollIntoView({ block: 'center' }); if (matchMedia('(max-width: 760px)').matches) toast(msg); return; }
@@ -485,16 +485,16 @@ function visit(key) {
   if (!v) return notFound();
   const c = contacts(v.machines), open = v.jobs.filter(j => j.status === 'open'), off = P.dayOff(v.date, P.stateOf(v.region), data.settings.daysOff);
   hero(v.customer, `${v.machines.length === 1 ? back('#/machine/' + v.machines[0].id, v.machines[0].serial) : back('#/machines', 'Machines')} · ${e(v.site)} · ${P.fmtDay(v.date)}`);
-  return `<div class="bar"><div><strong>${c.length ? c.map(x => `${e(x.name)} ${e(x.phone)}`).join(' / ') : 'No contact number'}</strong><small>${off ? `This date is not a working day: ${e(off)}.` : c.length ? 'Confirm the date with the customer before you go.' : 'Add it on the machine page.'}</small></div>
-    <div class="bar-actions">${c.map(x => `<a class="button secondary" href="tel:${x.phone}">Call ${e(x.name)}</a><a class="button secondary" target="_blank" rel="noopener" href="https://wa.me/6${x.phone}?text=${encodeURIComponent(`Hi ${x.name}, we would like to service the Epson printer${v.machines.length > 1 ? 's' : ''} at ${v.customer} (${v.site}) on ${P.fmtDay(v.date)}. Is this date OK for you?`)}">WhatsApp ${e(x.name)}</a>`).join('')}${open.length ? `<button class="button secondary" data-act="move" data-k="${e(key)}">Change date</button>` : ''}<button class="button secondary" data-act="printVisit" data-k="${e(key)}">Print forms</button><button class="button secondary" data-act="pdfVisit" data-k="${e(key)}">PDF</button>${c.length && v.jobs.some(j => j.status === 'done') ? `<button class="button secondary" data-act="waVisit" data-k="${e(key)}">WhatsApp report</button>` : ''}</div></div>
-  <section class="card"><div class="card-head"><h2>${plural(v.jobs.length, 'machine')}</h2>${visitPill(v)}</div><div class="scroll"><table class="cards"><thead><tr><th>Location</th><th>Model</th><th>Serial number</th><th>Warranty</th><th>PM</th><th></th></tr></thead><tbody>${v.jobs.map((j, i) => { const m = v.machines[i], id = e(encodeURIComponent(j.id)); return `<tr><td><b>${e(m.location)}</b></td><td>${e(m.model)}</td><td><a href="#/machine/${m.id}">${e(m.serial)}</a></td><td data-l="Warranty">${warrantyPill(m)}</td><td data-l="PM">${jobPill(j)}</td><td><div class="actions">${j.status === 'open' ? `<button class="button danger" data-act="skip" data-k="${e(j.id)}" aria-label="Skip PM for ${e(m.model)}, ${e(m.location)}">Skip</button><a class="button" href="#/record/${id}">${started(j) ? 'Continue' : 'Record visit'}</a>` : `<a class="button secondary" href="#/job/${id}">View</a>`}</div></td></tr>`; }).join('')}</tbody></table></div></section>`;
+  return `<div class="bar"><div><strong>${c.length ? c.map(x => `${e(x.name)} ${e(x.phone)}`).join(' / ') : 'No Contact Number'}</strong><small>${off ? `This Date Is Not A Working Day: ${e(off)}.` : c.length ? 'Confirm The Date With The Customer Before You Go.' : 'Add It On The Machine Page.'}</small></div>
+    <div class="bar-actions">${c.map(x => `<a class="button secondary" href="tel:${x.phone}">Call ${e(x.name)}</a><a class="button secondary" target="_blank" rel="noopener" href="https://wa.me/6${x.phone}?text=${encodeURIComponent(`Hi ${x.name}, we would like to service the Epson printer${v.machines.length > 1 ? 's' : ''} at ${v.customer} (${v.site}) on ${P.fmtDay(v.date)}. Is this date OK for you?`)}">WhatsApp ${e(x.name)}</a>`).join('')}${open.length ? `<button class="button secondary" data-act="move" data-k="${e(key)}">Change Date</button>` : ''}<button class="button secondary" data-act="printVisit" data-k="${e(key)}">Print Forms</button><button class="button secondary" data-act="pdfVisit" data-k="${e(key)}">PDF</button>${c.length && v.jobs.some(j => j.status === 'done') ? `<button class="button secondary" data-act="waVisit" data-k="${e(key)}">WhatsApp Report</button>` : ''}</div></div>
+  <section class="card"><div class="card-head"><h2>${plural(v.jobs.length, 'Machine')}</h2>${visitPill(v)}</div><div class="scroll"><table class="cards"><thead><tr><th>Location</th><th>Model</th><th>Serial Number</th><th>Warranty</th><th>PM</th><th></th></tr></thead><tbody>${v.jobs.map((j, i) => { const m = v.machines[i], id = e(encodeURIComponent(j.id)); return `<tr><td><b>${e(m.location)}</b></td><td>${e(m.model)}</td><td><a href="#/machine/${m.id}">${e(m.serial)}</a></td><td data-l="Warranty">${warrantyPill(m)}</td><td data-l="PM">${jobPill(j)}</td><td><div class="actions">${j.status === 'open' ? `<button class="button danger" data-act="skip" data-k="${e(j.id)}" aria-label="Skip PM for ${e(m.model)}, ${e(m.location)}">Skip</button><a class="button" href="#/record/${id}">${started(j) ? 'Continue' : 'Record Visit'}</a>` : `<a class="button secondary" href="#/job/${id}">View</a>`}</div></td></tr>`; }).join('')}</tbody></table></div></section>`;
 }
 function jobPill(j) {
   if (j.status === 'done') return resultPill(j);
   if (j.status === 'skipped') return '<span class="pill">Skipped</span>';
-  return isLate(j) ? '<span class="pill late">Overdue</span>' : started(j) ? '<span class="pill warn">In progress</span>' : '<span class="pill">Planned</span>';
+  return isLate(j) ? '<span class="pill late">Overdue</span>' : started(j) ? '<span class="pill warn">In Progress</span>' : '<span class="pill">Planned</span>';
 }
-function notFound() { hero('Not found'); return `<section class="card"><div class="empty">This item was moved or removed. ${back('#/machines', 'Go to machines')}</div></section>`; }
+function notFound() { hero('Not Found'); return `<section class="card"><div class="empty">This Item Was Moved Or Removed. ${back('#/machines', 'Go To Machines')}</div></section>`; }
 
 // ---------- Saved report ----------
 function jobView(id) {
@@ -502,30 +502,30 @@ function jobView(id) {
   if (!m) return notFound();
   if (j.status === 'open') return record(id);
   const r = j.report || {}, k = e(id), skipped = j.status === 'skipped';
-  hero(`${m.customer}, ${m.model}`, `${back('#/record', 'Record visit')} · ${back('#/machine/' + m.id, m.serial)} · ${e(m.location)}`);
-  return `<div class="bar"><div><strong>${skipped ? `Skipped PM, ${P.fmtDate(j.date)}` : P.RESULTS[r.result]}</strong><small>${skipped ? e(j.reason) || 'No reason given' : `${P.fmtDate(j.doneOn)} by ${e(r.tech)}`}</small></div><div class="bar-actions">${skipped ? `<button class="button secondary" data-act="unskip" data-k="${k}">Plan again</button>` : `<button class="button secondary" data-act="printJob" data-k="${k}">Print report</button><button class="button secondary" data-act="pdfJob" data-k="${k}">PDF</button>${P.parseContacts(m.contact)[0] ? `<button class="button secondary" data-act="waPdf" data-k="${k}">WhatsApp report</button>` : ''}<a class="button secondary" href="#/record/${e(encodeURIComponent(id))}">Edit</a>${j.extra ? `<button class="button danger" data-act="remove" data-k="${k}">Delete</button>` : `<button class="button danger" data-act="undo" data-k="${k}">Undo</button>`}`}</div></div>
-  ${skipped ? '' : `<section class="card"><h2 class="section-title">Visit details</h2>${facts([['Page counter', num(r.pages)], ['Parts used', e(r.parts)], r.colour && ['Colour pages', num(r.colour)], r.rep && ['Customer representative', e(r.rep)], ['Notes', e(r.notes), true]], 'three')}</section>
-  <section class="card"><h2 class="section-title">Maintenance checklist</h2>${P.TASKS.map(([t, l]) => `<div class="record"><strong>${l}</strong><span class="pill ${{ done: 'ok', issue: 'warn' }[r.tasks[t]] || ''}">${P.TASK_RESULT[r.tasks[t]] || 'Not marked'}</span></div>`).join('')}</section>`}`;
+  hero(`${m.customer}, ${m.model}`, `${back('#/record', 'Record Visit')} · ${back('#/machine/' + m.id, m.serial)} · ${e(m.location)}`);
+  return `<div class="bar"><div><strong>${skipped ? `Skipped PM, ${P.fmtDate(j.date)}` : P.RESULTS[r.result]}</strong><small>${skipped ? e(j.reason) || 'No Reason Given' : `${P.fmtDate(j.doneOn)} By ${e(r.tech)}`}</small></div><div class="bar-actions">${skipped ? `<button class="button secondary" data-act="unskip" data-k="${k}">Plan Again</button>` : `<button class="button secondary" data-act="printJob" data-k="${k}">Print Report</button><button class="button secondary" data-act="pdfJob" data-k="${k}">PDF</button>${P.parseContacts(m.contact)[0] ? `<button class="button secondary" data-act="waPdf" data-k="${k}">WhatsApp Report</button>` : ''}<a class="button secondary" href="#/record/${e(encodeURIComponent(id))}">Edit</a>${j.extra ? `<button class="button danger" data-act="remove" data-k="${k}">Delete</button>` : `<button class="button danger" data-act="undo" data-k="${k}">Undo</button>`}`}</div></div>
+  ${skipped ? '' : `<section class="card"><h2 class="section-title">Visit Details</h2>${facts([['Page Counter', num(r.pages)], ['Parts Used', e(r.parts)], r.colour && ['Colour Pages', num(r.colour)], r.rep && ['Customer Representative', e(r.rep)], ['Notes', e(r.notes), true]], 'three')}</section>
+  <section class="card"><h2 class="section-title">Maintenance Checklist</h2>${P.TASKS.map(([t, l]) => `<div class="record"><strong>${l}</strong><span class="pill ${{ done: 'ok', issue: 'warn' }[r.tasks[t]] || ''}">${P.TASK_RESULT[r.tasks[t]] || 'Not Marked'}</span></div>`).join('')}</section>`}`;
 }
 
 // ---------- Machines ----------
 let q = '', wf = 'all';
-const TESTS = { all: ['All', () => 1], active: ['Warranty active', m => P.warranty(m, now).key === 'active'], expired: ['Warranty expired', m => P.warranty(m, now).key === 'expired'], soon: ['Expiring in 90 days', m => P.warranty(m, now).key === 'soon'], unknown: ['No warranty date', m => P.warranty(m, now).key === 'unknown'], info: ['Missing details', m => P.missingInfo(m).length], follow: ['Needs follow-up', m => { const j = lastVisit(m.id); return j && j.report.result !== 'ok'; }], retired: ['Removed', m => m.retired] };
+const TESTS = { all: ['All', () => 1], active: ['Warranty Active', m => P.warranty(m, now).key === 'active'], expired: ['Warranty Expired', m => P.warranty(m, now).key === 'expired'], soon: ['Expiring In 90 Days', m => P.warranty(m, now).key === 'soon'], unknown: ['No warranty date', m => P.warranty(m, now).key === 'unknown'], info: ['Missing Details', m => P.missingInfo(m).length], follow: ['Needs follow-up', m => { const j = lastVisit(m.id); return j && j.report.result !== 'ok'; }], retired: ['Removed', m => m.retired] };
 const pool = f => data.machines.filter(m => (f === 'retired' || !m.retired) && TESTS[f][1](m));
 function machines(arg) {
   if (TESTS[arg]) wf = arg;
   const n = pool('all').length;
-  hero('Machines', 'Warranty and contacts for every asset.');
-  return `<div class="bar"><div><strong>${plural(n, 'asset')} loaded</strong><small>Stored in this browser. Nothing is uploaded.</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="addMachine">Add new record</button>')}<button class="button secondary" data-act="excel">Export to Excel</button></div></div>
-  <section class="card"><div class="field"><label for="q">Find asset by customer, location, model or serial number</label><input id="q" type="search" value="${e(q)}" data-in="q"></div>
+  hero('Machines', 'Warranty And Contacts For Every Asset.');
+  return `<div class="bar"><div><strong>${plural(n, 'Asset')} Loaded</strong><small>Stored In This Browser. Nothing Is Uploaded.</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="addMachine">Add New Record</button>')}<button class="button secondary" data-act="excel">Export To Excel</button></div></div>
+  <section class="card"><div class="field"><label for="q">Find Asset By Customer, Location, Model Or Serial Number</label><input id="q" type="search" value="${e(q)}" data-in="q"></div>
   <div class="chips">${Object.keys(TESTS).map(k => { const c = pool(k).length; return c || k === 'all' || k === wf ? `<button data-act="wf" data-k="${k}" aria-pressed="${wf === k}">${TESTS[k][0]} (${c})</button>` : ''; }).join('')}</div>
   <div id="mlist">${machineTable()}</div></section>`;
 }
 function machineTable() {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const list = pool(wf).filter(m => { const t = [m.customer, m.region, m.location, m.model, m.serial, m.contact].join(' ').toLowerCase(); return words.every(w => t.includes(w)); });
-  if (!list.length) return '<div class="empty">No machines match. Clear the search or choose another filter.</div>';
-  return `<div class="scroll"><table class="cards"><thead><tr><th>Customer</th><th>Model</th><th>Contact</th><th>Warranty until</th></tr></thead><tbody>${list.map(m => { const c = P.parseContacts(m.contact)[0]; return `<tr><td><a href="#/machine/${m.id}">${e(m.customer)}</a><br><span class="muted">${e(m.location)}${m.location !== m.region ? ', ' + e(m.region) : ''}</span></td><td>${e(m.model)}<br><span class="muted">${e(m.serial)}</span></td><td>${c ? `${e(c.name)}<br><span class="muted">${e(c.phone)}</span>` : '<span class="err">Missing</span>'}</td><td data-l="Warranty">${m.expiry ? P.fmtDate(m.expiry) + ' ' : ''}${warrantyPill(m)}</td></tr>`; }).join('')}</tbody></table></div>`;
+  if (!list.length) return '<div class="empty">No Machines Match. Clear The Search Or Choose Another Filter.</div>';
+  return `<div class="scroll"><table class="cards"><thead><tr><th>Customer</th><th>Model</th><th>Contact</th><th>Warranty Until</th></tr></thead><tbody>${list.map(m => { const c = P.parseContacts(m.contact)[0]; return `<tr><td><a href="#/machine/${m.id}">${e(m.customer)}</a><br><span class="muted">${e(m.location)}${m.location !== m.region ? ', ' + e(m.region) : ''}</span></td><td>${e(m.model)}<br><span class="muted">${e(m.serial)}</span></td><td>${c ? `${e(c.name)}<br><span class="muted">${e(c.phone)}</span>` : '<span class="err">Missing</span>'}</td><td data-l="Warranty">${m.expiry ? P.fmtDate(m.expiry) + ' ' : ''}${warrantyPill(m)}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
@@ -533,16 +533,16 @@ function machineView(id) {
   const read = done.filter(j => j.report.pages); let avg = ''; if (read.length > 1) { const a = read[0], b = read.at(-1), d = P.daysBetween(a.doneOn, b.doneOn); if (d > 0) avg = num(Math.round((b.report.pages - a.report.pages) / d * 30.4)); }
   const miss = P.missingInfo(m), info = P.modelInfo(m.model);
   hero(`${m.customer}, ${m.location}`, `${back('#/machines', 'Machines')} · ${e(m.model)} · ${e(m.serial)}`);
-  return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details complete'}</strong><small>PM every ${plural(P.intervalOf(m, data.settings), 'month')}</small></div><div class="bar-actions">${m.retired ? adminOnly(`<button class="button secondary" data-act="unretire" data-k="${id}">Return to schedule</button>`) : `<a class="button" href="#/record/${id}">Record visit</a>`}${adminOnly(`<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}`)}</div></div>
-  <section class="card"><h2 class="section-title">Asset details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Contact', e(m.contact)], ['Warranty start', P.fmtDate(m.start)], ['Warranty expiry', `${P.fmtDate(m.expiry) || 'No date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty page limit', num(m.pageLimit)], read.length && ['Last page counter', num(read.at(-1).report.pages)], avg && ['Average pages a month', avg], info.box && ['Maintenance box code', info.box], info.rollers && ['Paper feed roller codes', info.rollers, true]], 'three')}</section>
-  <section class="card"><h2 class="section-title">PM dates</h2>${js.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Planned</th><th>Status</th><th>Completed</th><th>Page counter</th><th>Technician</th></tr></thead><tbody>${js.map(j => { const d = j.status === 'done', l = e(encodeURIComponent(j.id)); return `<tr><td><a href="${j.status === 'open' ? e(visitLink({ key: j.date + '|' + P.siteKey(m) })) : '#/job/' + l}">${P.fmtDay(j.date)}</a></td><td>${jobPill(j)}</td><td${d ? ' data-l="Completed"' : ''}>${d ? P.fmtDate(j.doneOn) : ''}</td><td${d ? ' data-l="Page counter"' : ''}>${d ? num(j.report.pages) || 'Not recorded' : ''}</td><td>${d ? e(j.report.tech) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No PM dates.</div>'}</section>`;
+  return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details Complete'}</strong><small>PM Every ${plural(P.intervalOf(m, data.settings), 'Month')}</small></div><div class="bar-actions">${m.retired ? adminOnly(`<button class="button secondary" data-act="unretire" data-k="${id}">Return To Schedule</button>`) : `<a class="button" href="#/record/${id}">Record Visit</a>`}${adminOnly(`<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}`)}</div></div>
+  <section class="card"><h2 class="section-title">Asset Details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Contact', e(m.contact)], ['Warranty Start', P.fmtDate(m.start)], ['Warranty Expiry', `${P.fmtDate(m.expiry) || 'No Date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty Page Limit', num(m.pageLimit)], read.length && ['Last Page Counter', num(read.at(-1).report.pages)], avg && ['Average Pages A Month', avg], info.box && ['Maintenance Box Code', info.box], info.rollers && ['Paper Feed Roller Codes', info.rollers, true]], 'three')}</section>
+  <section class="card"><h2 class="section-title">PM Dates</h2>${js.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Planned</th><th>Status</th><th>Completed</th><th>Page Counter</th><th>Technician</th></tr></thead><tbody>${js.map(j => { const d = j.status === 'done', l = e(encodeURIComponent(j.id)); return `<tr><td><a href="${j.status === 'open' ? e(visitLink({ key: j.date + '|' + P.siteKey(m) })) : '#/job/' + l}">${P.fmtDay(j.date)}</a></td><td>${jobPill(j)}</td><td${d ? ' data-l="Completed"' : ''}>${d ? P.fmtDate(j.doneOn) : ''}</td><td${d ? ' data-l="Page Counter"' : ''}>${d ? num(j.report.pages) || 'Not recorded' : ''}</td><td>${d ? e(j.report.tech) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No PM Dates.</div>'}</section>`;
 }
 const cleanSerial = s => s.toUpperCase().replace(/\s/g, '');
 /* Marks a record as not on GitHub yet. */
 const touch = id => { data.pending[id] = data.pending[id] || 'edit'; };
-/* Remembers a deleted visit so the deletion travels with the next sync instead of the visit coming back. */
+/* Remembers a Deleted Visit so the deletion travels with the next sync instead of the visit coming back. */
 const tombstone = id => { data.tombstones = [...(data.tombstones || []).filter(t => t.id !== id), { id, at: new Date().toISOString() }]; };
-/* Saved visits changed on this device that the shared database does not have yet. */
+/* Saved Visits changed on this device that the shared database does not have yet. */
 function pendingVisits() {
   const inDb = new Map(((master && master.visits) || []).map(j => [j.id, j])), ids = new Set();
   P.visitJobs(data).forEach(j => { const r = inDb.get(j.id); if (!r || JSON.stringify(r) !== JSON.stringify(j)) ids.add(j.id); });
@@ -552,17 +552,17 @@ function pendingVisits() {
 async function machineDialog(m) {
   const isNew = !m; m = m || { customer: '', region: '', location: '', model: '', serial: '', start: '', expiry: '', contact: '' };
   const contacts = P.parseContacts(m.contact || ''), c0 = contacts[0] || { name: (m.contact || '').trim(), phone: '' };
-  const v = await ask(isNew ? 'Add new record' : 'Edit record', `${isNew ? `<p class="muted">Record No. ${P.nextNo(data)} in the database. PM dates are planned for you.</p>` : ''}<div class="fields">
+  const v = await ask(isNew ? 'Add New Record' : 'Edit Record', `${isNew ? `<p class="muted">Record No. ${P.nextNo(data)} In The Database. PM Dates Are Planned For You.</p>` : ''}<div class="fields">
     ${field('Customer (end user) *', 'customer', m.customer, 'list="dl1"')}<datalist id="dl1">${options([...new Set(data.machines.map(x => x.customer))])}</datalist>
-    <div class="field"><label for="f_region">Region</label><select id="f_region" name="region">${options([['', 'Choose region'], ...new Set([...P.AREAS.map(a => a.name), ...data.machines.map(x => x.region).filter(Boolean).filter(r => !['cheras', 'n9', 'shah alam'].includes(r.trim().toLowerCase())), ...(m.region ? [m.region] : [])])], m.region)}</select></div>
-    ${field('Location or department', 'location', m.location)}
+    <div class="field"><label for="f_region">Region</label><select id="f_region" name="region">${options([['', 'Choose Region'], ...new Set([...P.AREAS.map(a => a.name), ...data.machines.map(x => x.region).filter(Boolean).filter(r => !['cheras', 'n9', 'shah alam'].includes(r.trim().toLowerCase())), ...(m.region ? [m.region] : [])])], m.region)}</select></div>
+    ${field('Location Or Department', 'location', m.location)}
     ${field('Model *', 'model', m.model, 'list="dl3"')}<datalist id="dl3">${options(Object.keys(P.MODELS))}</datalist>
-    ${field('Serial number *', 'serial', m.serial, isNew ? 'autocapitalize="characters" spellcheck="false"' : 'readonly')}
-    ${field('Contact name', 'contactName', c0.name)}${field('Contact number', 'contactNumber', c0.phone, 'placeholder="0123456789"')}
-    ${field('Warranty start', 'start', m.start, `type="date" min="${minDate}" max="${maxDate}"`)}${field('Warranty end', 'expiry', m.expiry, `type="date" min="${minDate}" max="${maxDate}"`)}
+    ${field('Serial Number *', 'serial', m.serial, isNew ? 'autocapitalize="characters" spellcheck="false"' : 'readonly')}
+    ${field('Contact Name', 'contactName', c0.name)}${field('Contact Number', 'contactNumber', c0.phone, 'placeholder="0123456789"')}
+    ${field('Warranty Start', 'start', m.start, `type="date" min="${minDate}" max="${maxDate}"`)}${field('Warranty End', 'expiry', m.expiry, `type="date" min="${minDate}" max="${maxDate}"`)}
     ${field('Area', 'area', '')}
 </div>`, isNew ? 'Add record' : 'Save', {
-    check: v => !v.customer.trim() || !v.model.trim() || !v.serial.trim() ? 'Customer, model and serial number are required.' : isNew && !/^[A-Z0-9-]+$/.test(cleanSerial(v.serial)) ? 'Use only letters, numbers and dashes in the serial number.' : isNew && mach(cleanSerial(v.serial)) ? `This serial number is already in the database (${mach(cleanSerial(v.serial)).customer}).` : v.start && v.expiry && v.expiry < v.start ? 'Warranty end is before warranty start.' : '' });
+    check: v => !v.customer.trim() || !v.model.trim() || !v.serial.trim() ? 'Customer, Model And Serial Number Are Required.' : isNew && !/^[A-Z0-9-]+$/.test(cleanSerial(v.serial)) ? 'Use Only Letters, Numbers And Dashes In The Serial Number.' : isNew && mach(cleanSerial(v.serial)) ? `This Serial Number Is Already In The Database (${mach(cleanSerial(v.serial)).customer}).` : v.start && v.expiry && v.expiry < v.start ? 'Warranty End Is Before Warranty Start.' : '' });
   if (!v) return;
   Object.keys(v).forEach(k => { v[k] = v[k].trim(); });
   const extras = contacts.slice(1).map(c => c.name && c.phone ? `${c.name} | ${c.phone}` : c.name || c.phone);
@@ -572,7 +572,7 @@ async function machineDialog(m) {
   const out = { ...m, ...v, model: v.model.toUpperCase(), serial, id: isNew ? serial : m.id, ...(isNew && { no: P.nextNo(data) }), site: same ? m.site : loc.site, area: v.area || (same ? m.area : loc.area) };
   const changed = isNew || out.area !== m.area || String(out.interval || '') !== String(m.interval || '') || out.model !== m.model;
   if (isNew) { data.machines.push(out); data.pending[serial] = 'new'; } else { touch(m.id); if (changed) data.jobs = data.jobs.filter(j => j.machineId !== m.id || j.status !== 'open' || j.date <= now || j.pinned); data.machines[data.machines.findIndex(x => x.id === m.id)] = out; }
-  P.plan(data, now, { keepOpen: true }); save(); toast(isNew ? `Record No. ${out.no} added` : 'Record saved');
+  P.plan(data, now, { keepOpen: true }); save(); toast(isNew ? `Record No. ${out.no} added` : 'Record Saved');
   if (isNew && page(location.href) !== 'settings') location.hash = '#/machine/' + serial; else render();
 }
 
@@ -580,57 +580,57 @@ async function machineDialog(m) {
 function databaseCard() {
   const ids = Object.keys(data.pending).filter(mach), list = ids.slice(0, 10), n = pool('all').length;
   return `<section class="card" id="db"><div class="card-head"><h2>Database</h2><span class="help">${box ? `Last saved to GitHub ${savedDay(box.saved)}` : ''}</span></div>
-    <div class="addrow"><p class="muted">${plural(n, 'record')}. Add a printer one at a time here.</p><button class="button" data-act="addMachine">Add new record</button></div>
-    ${ids.length ? `<h3 class="after">Not on GitHub yet (${ids.length})</h3>${list.map(id => { const m = mach(id), isNew = data.pending[id] === 'new'; return `<div class="record"><span><strong><a href="#/machine/${e(id)}">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</a></strong><small>${isNew ? 'New record' : 'Changed'}${m.no ? `, No. ${e(m.no)}` : ''}${m.location ? ` · ${e(m.location)}` : ''}</small></span>${isNew ? `<button class="button danger" data-act="dropNew" data-k="${e(id)}" aria-label="Delete ${e(m.customer)}, ${e(m.serial)}">Delete</button>` : ''}</div>`; }).join('')}${ids.length > 10 ? `<p class="help after">And ${ids.length - 10} more.</p>` : ''}` : ''}
+    <div class="addrow"><p class="muted">${plural(n, 'Record')}. Add a printer one at a time here.</p><button class="button" data-act="addMachine">Add New Record</button></div>
+    ${ids.length ? `<h3 class="after">Not On GitHub Yet (${ids.length})</h3>${list.map(id => { const m = mach(id), isNew = data.pending[id] === 'new'; return `<div class="record"><span><strong><a href="#/machine/${e(id)}">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</a></strong><small>${isNew ? 'New record' : 'Changed'}${m.no ? `, No. ${e(m.no)}` : ''}${m.location ? ` · ${e(m.location)}` : ''}</small></span>${isNew ? `<button class="button danger" data-act="dropNew" data-k="${e(id)}" aria-label="Delete ${e(m.customer)}, ${e(m.serial)}">Delete</button>` : ''}</div>`; }).join('')}${ids.length > 10 ? `<p class="help after">And ${ids.length - 10} more.</p>` : ''}` : ''}
   </section>`;
 }
 function publishCard() {
   const n = Object.keys(data.pending).filter(mach).length, users = teamPending(), visits = pendingVisits(), any = n || users || visits;
-  return `<form id="lock" class="card"><div class="card-head"><h2>Save to GitHub</h2>${any ? '<span class="pill warn">Changes waiting</span>' : '<span class="pill ok">Up to date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'record'), users && 'user changes', visits && plural(visits, 'saved visit')].filter(Boolean).join(' and ')} on this device only. Save to GitHub so every device gets them.` : 'Do this after you add or change records, users or visits.'}</p>
-    <div class="actions after"><button class="button${any ? '' : ' secondary'}">${hasTokenRaw() ? '1. Save to GitHub now' : '1. Download locked file'}</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub (fallback)</a></div><p class="help after">${hasTokenRaw() ? 'A sync token is saved on this device, so step 1 uploads <b>database.json</b> to GitHub directly — no manual upload needed. ' : ''}Without a token: on GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again or tap Sync now to check that it says Up to date.</p></form>`;
+  return `<form id="lock" class="card"><div class="card-head"><h2>Save To GitHub</h2>${any ? '<span class="pill warn">Changes Waiting</span>' : '<span class="pill ok">Up To Date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'Record'), users && 'user changes', visits && plural(visits, 'Saved Visit')].filter(Boolean).join(' and ')} on this device only. Save To GitHub so every device gets them.` : 'Do this after you add or change records, users or visits.'}</p>
+    <div class="actions after"><button class="button${any ? '' : ' secondary'}">${hasTokenRaw() ? '1. Save To GitHub now' : '1. Download locked file'}</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub (fallback)</a></div><p class="help after">${hasTokenRaw() ? 'A sync token is saved on this device, so step 1 uploads <b>database.json</b> to GitHub directly — no manual upload needed. ' : ''}Without a token: on GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again or tap Sync Now to check that it says Up To Date.</p></form>`;
 }
 function logoCard() {
   const logo = data.settings.logo || '';
-  return `<section class="card"><div class="card-head"><h2>Report logo</h2>${logo ? '<span class="pill ok">Set</span>' : '<span class="pill warn">Not set</span>'}</div>
+  return `<section class="card"><div class="card-head"><h2>Report Logo</h2>${logo ? '<span class="pill ok">Set</span>' : '<span class="pill warn">Not Set</span>'}</div>
   <p class="muted">Shown at the top of generated PDF reports (and printed forms) on every device. JPG or PNG; the image is resized and saved in the shared database.</p>
-  ${logo ? `<div class="after"><img src="${e(logo)}" alt="Report logo" style="max-height:64px;width:auto"></div>` : ''}
-  <div class="actions after"><button type="button" class="button secondary" data-act="logo">Choose logo image</button>${logo ? '<button type="button" class="button danger" data-act="clearLogo">Remove logo</button>' : ''}</div>
-  <p class="help after">After choosing or removing a logo, tap <b>Save to GitHub</b> below (or Sync now with a token) so technicians' devices receive it too.</p></section>`;
+  ${logo ? `<div class="after"><img src="${e(logo)}" alt="Report Logo" style="max-height:64px;width:auto"></div>` : ''}
+  <div class="actions after"><button type="button" class="button secondary" data-act="logo">Choose Logo Image</button>${logo ? '<button type="button" class="button danger" data-act="clearLogo">Remove Logo</button>' : ''}</div>
+  <p class="help after">After Choosing Or Removing A Logo, Tap <b>Save To GitHub</b> Below (Or Sync Now With A Token) So Technicians' Devices Receive It Too.</p></section>`;
 }
 function syncCard() {
   const visits = pendingVisits(), hasTok = hasTokenRaw();
-  return `<section class="card"><div class="card-head"><h2>Sync between devices</h2><span class="pill ${visits ? 'warn' : 'ok'}">${visits ? `${plural(visits, 'visit')} waiting` : 'Up to date'}</span></div>
-  <p class="muted">With a token saved below, visits sync automatically between this device and the GitHub repo — on open and right after recording. No super admin handling needed. Database last synced ${data.dbSaved ? savedDay(data.dbSaved) : '—'} · visits auto-sync: <b>${data.lastVisitSync ? savedDay(data.lastVisitSync) : hasTok ? 'waiting for first sync — tap Sync now' : 'not set up yet'}</b>.</p>
-  <div class="actions after"><button type="button" class="button secondary" data-act="syncNow">Sync now</button><button type="button" class="button secondary" data-act="exportVisits">Send my visits to super admin</button>${isAdmin() ? '<button type="button" class="button secondary" data-act="importVisits">Import technician visits</button>' : ''}</div>
-  <form id="ghtoken" class="after"><div class="fields"><div class="field full"><label for="f_ghtoken">${isAdmin() ? 'GitHub auto-sync token' : 'Auto-sync token (from super admin)'}</label><input type="password" id="f_ghtoken" name="token" autocomplete="off" spellcheck="false" placeholder="${hasTok ? 'Token saved on this device — paste a new one to replace it' : 'Paste the token from the super admin'}"></div></div>
-  <div class="actions after"><button class="button secondary">Save token</button><button type="button" class="button secondary" data-act="clearToken">Remove token</button></div></form>
-  <p class="help after">${isAdmin() ? `<b>One-time setup:</b> on GitHub, open Settings → Developer settings → Fine-grained tokens → Generate token. Choose owner <b>arerive</b>, “Only select repositories” → <b>EpsonPM</b>, Repository permissions → <b>Contents: Read and write</b>. Send that token once to each technician (e.g. WhatsApp); each person pastes it in this box on their own device. Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost. Without a token, the manual <b>Send my visits</b> / <b>Import technician visits</b> buttons above still work as fallback. With a token saved on this device, <b>Save to GitHub</b> below also publishes machines/users directly.` : `<b>Token:</b> paste the token your super admin sent you and tap <b>Save token</b> — once only. After that, your visits sync automatically and you do not need to send files. Keep the token private and do not share it with anyone. Changed phone? Paste it again on the new phone, or ask the super admin for a fresh one. Without a token, <b>Send my visits to super admin</b> above still works as the manual fallback.`}</p></section>`;
+  return `<section class="card"><div class="card-head"><h2>Sync Between Devices</h2><span class="pill ${visits ? 'warn' : 'ok'}">${visits ? `${plural(visits, 'Visit')} Waiting` : 'Up To Date'}</span></div>
+  <p class="muted">With A Token Saved Below, Visits Sync Automatically Between This Device And The GitHub Repo — On Open And Right After Recording. No Super Admin Handling Needed. Database Last Synced ${data.dbSaved ? savedDay(data.dbSaved) : '—'} · Visits Auto-Sync: <b>${data.lastVisitSync ? savedDay(data.lastVisitSync) : hasTok ? 'Waiting For First Sync — Tap Sync Now' : 'Not Set Up Yet'}</b>.</p>
+  <div class="actions after"><button type="button" class="button secondary" data-act="syncNow">Sync Now</button><button type="button" class="button secondary" data-act="exportVisits">Send My Visits To Super Admin</button>${isAdmin() ? '<button type="button" class="button secondary" data-act="importVisits">Import Technician Visits</button>' : ''}</div>
+  <form id="ghtoken" class="after"><div class="fields"><div class="field full"><label for="f_ghtoken">${isAdmin() ? 'GitHub Auto-Sync Token' : 'Auto-Sync Token (From Super Admin)'}</label><input type="password" id="f_ghtoken" name="token" autocomplete="off" spellcheck="false" placeholder="${hasTok ? 'Token Saved On This Device — Paste A New One To Replace It' : 'Paste The Token From The Super Admin'}"></div></div>
+  <div class="actions after"><button class="button secondary">Save Token</button><button type="button" class="button secondary" data-act="clearToken">Remove Token</button></div></form>
+  <p class="help after">${isAdmin() ? `<b>One-Time Setup:</b> On GitHub, Open Settings → Developer Settings → Fine-Grained Tokens → Generate Token. Choose Owner <b>arerive</b>, “Only Select Repositories” → <b>EpsonPM</b>, Repository Permissions → <b>Contents: Read And Write</b>. Send that token once to each technician (e.g. WhatsApp); each person pastes it in this box on their own device. Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost. Without a token, the manual <b>Send My Visits</b> / <b>Import Technician Visits</b> Buttons Above Still Work As Fallback. With A Token Saved On This Device, <b>Save To GitHub</b> below also publishes machines/users directly.` : `<b>Token:</b> Paste The Token Your Super Admin Sent You And Tap <b>Save Token</b> — Once Only. After That, Your Visits Sync Automatically And You Do Not Need To Send Files. Keep The Token Private And Do Not Share It With Anyone. Changed Phone? Paste It Again On The New Phone, Or Ask The Super Admin For A Fresh One. Without A Token, <b>Send My Visits To Super Admin</b> above still works as the manual fallback.`}</p></section>`;
 }
 function printersCard() {
   const companies = [...new Set(data.machines.map(m => m.customer))].sort((a, b) => a.localeCompare(b));
   const of = c => data.machines.filter(m => m.customer === c).sort((a, b) => (a.model + a.serial).localeCompare(b.model + b.serial));
   const opt = m => `<option value="${e(m.id)}">${e(m.model)} · ${e(m.serial)}${m.location ? ' · ' + e(m.location) : ''}</option>`;
   const first = companies.length ? of(companies[0]) : [];
-  return `<section class="card"><div class="card-head"><h2>Existing printers</h2><span class="help">${plural(data.machines.length, 'record')}</span></div>
-  <p class="muted">Pick a company, then pick a printer, then tap Edit to change its details — customer, location, model, contact, warranty dates, area and PM interval. The serial number cannot be changed.</p>
+  return `<section class="card"><div class="card-head"><h2>Existing Printers</h2><span class="help">${plural(data.machines.length, 'Record')}</span></div>
+  <p class="muted">Pick A Company, Then Pick A Printer, Then Tap Edit To Change Its Details — Customer, Location, Model, Contact, Warranty Dates, Area And PM Interval. The Serial Number Cannot Be Changed.</p>
   <div class="fields">
     <div class="field"><label for="f_pco">Company</label><select id="f_pco" name="pco">${options(companies)}</select></div>
-    <div class="field"><label for="f_pprinter">Printer</label><select id="f_pprinter" name="pprinter">${first.map(opt).join('') || '<option value="">No printers for this company</option>'}</select></div>
+    <div class="field"><label for="f_pprinter">Printer</label><select id="f_pprinter" name="pprinter">${first.map(opt).join('') || '<option value="">No Printers For This Company</option>'}</select></div>
   </div>
-  <div class="actions after"><button type="button" class="button" id="editPrinterBtn" data-act="editMachine" data-k="${first.length ? e(first[0].id) : ''}"${first.length ? '' : ' disabled'}>Edit printer</button></div>
-  <p class="help after">Moving a printer to a new region? Edit it and set its <b>Region</b> to the state (e.g. Kedah, Sabah, Sarawak) — the area follows automatically. Afterwards tap <b>Save to GitHub</b> below so every device gets the change.</p></section>`;
+  <div class="actions after"><button type="button" class="button" id="editPrinterBtn" data-act="editMachine" data-k="${first.length ? e(first[0].id) : ''}"${first.length ? '' : ' disabled'}>Edit Printer</button></div>
+  <p class="help after">Moving A Printer To A New Region? Edit It And Set Its <b>Region</b> To The State (e.g. Kedah, Sabah, Sarawak) — The Area Follows Automatically. Afterwards Tap <b>Save To GitHub</b> Below So Every Device Gets The Change.</p></section>`;
 }
 function refreshPrinterOptions() {
   const co = $('#f_pco'), sel = $('#f_pprinter'), btn = $('#editPrinterBtn');
   if (!co || !sel || !btn) return;
   const list = data.machines.filter(m => m.customer === co.value).sort((a, b) => (a.model + a.serial).localeCompare(b.model + b.serial));
-  sel.innerHTML = list.map(m => `<option value="${e(m.id)}">${e(m.model)} · ${e(m.serial)}${m.location ? ' · ' + e(m.location) : ''}</option>`).join('') || '<option value="">No printers for this company</option>';
+  sel.innerHTML = list.map(m => `<option value="${e(m.id)}">${e(m.model)} · ${e(m.serial)}${m.location ? ' · ' + e(m.location) : ''}</option>`).join('') || '<option value="">No Printers For This Company</option>';
   btn.dataset.k = list.length ? list[0].id : ''; btn.disabled = !list.length;
 }
 function settings() {
-  hero('Settings', `Signed in as ${e(me.name)}`);
+  hero('Settings', `Signed In As ${e(me.name)}`);
   if (!isAdmin()) return syncCard();   // technicians: add the sync token and sync only — no backup, printed forms or plan settings
-  return `<div class="bar"><div><strong>Back up your records</strong><small>Everything is saved in this browser on this device only. Use a backup to move to another computer or phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download backup</button><button class="button secondary" data-act="restore">Restore a backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}</div></div>
+  return `<div class="bar"><div><strong>Back Up Your Records</strong><small>Everything Is Saved In This Browser On This Device Only. Use A Backup To Move To Another Computer Or Phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download Backup</button><button class="button secondary" data-act="restore">Restore A Backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose Workbook</button>')}</div></div>
   ${usersCard() + databaseCard() + printersCard() + logoCard() + syncCard() + publishCard()}`;
 }
 function pickFile(accept, cb) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = async () => { if (i.files[0]) cb(i.files[0]); }; i.click(); }
@@ -641,11 +641,11 @@ function excelSheets() {
   const cts = m => { const c = P.parseContacts(m.contact); return [c.map(x => x.name).join(' / '), c.map(x => x.phone).join(' / ')]; }, date = d => d ? { d } : '';
   const W = m => { const w = P.warranty(m, now); return w.key === 'expired' ? { v: 'Expired', s: 'late' } : w.label; };
   const active = data.machines.filter(m => !m.retired), at = data.jobs.map(j => P.monthIdx(j.date)), lo = Math.min(...at), months = at.length ? Array.from({ length: Math.max(...at) - lo + 1 }, (_, i) => lo + i) : [], rows = yearRows();
-  const sched = visits(data.jobs).flatMap(v => v.jobs.map((j, i) => { const m = v.machines[i], r = j.status === 'done' ? j.report : {}; return [{ d: j.date }, P.DAYS[P.dow(j.date)], m.area, m.customer, m.location, m.model, m.serial, ...cts(m), date(m.expiry), W(m), status(j), date(j.doneOn), r.tech || '', r.pages ? +r.pages : '', ...P.TASKS.map(([t]) => r.tasks ? P.TASK_RESULT[r.tasks[t]] || 'Not marked' : ''), r.parts || '', r.notes || j.reason || '']; }));
+  const sched = visits(data.jobs).flatMap(v => v.jobs.map((j, i) => { const m = v.machines[i], r = j.status === 'done' ? j.report : {}; return [{ d: j.date }, P.DAYS[P.dow(j.date)], m.area, m.customer, m.location, m.model, m.serial, ...cts(m), date(m.expiry), W(m), status(j), date(j.doneOn), r.tech || '', r.pages ? +r.pages : '', ...P.TASKS.map(([t]) => r.tasks ? P.TASK_RESULT[r.tasks[t]] || 'Not Marked' : ''), r.parts || '', r.notes || j.reason || '']; }));
   return [
-    { name: 'PM Schedule', cols: [13, 6, 30, 30, 20, 12, 14, 20, 22, 14, 14, 27, 13, 16, 12, ...P.TASKS.map(() => 14), 22, 36], freeze: 0, rows: [['PM date', 'Day', 'Area', 'Customer', 'Location', 'Model', 'Serial number', 'Contact', 'Phone', 'Warranty until', 'Warranty', 'PM status', 'Completed', 'Technician', 'Page counter', ...P.TASKS.map(t => t[1]), 'Parts used', 'Notes'], ...sched] },
+    { name: 'PM Schedule', cols: [13, 6, 30, 30, 20, 12, 14, 20, 22, 14, 14, 27, 13, 16, 12, ...P.TASKS.map(() => 14), 22, 36], freeze: 0, rows: [['PM Date', 'Day', 'Area', 'Customer', 'Location', 'Model', 'Serial Number', 'Contact', 'Phone', 'Warranty Until', 'Warranty', 'PM Status', 'Completed', 'Technician', 'Page Counter', ...P.TASKS.map(t => t[1]), 'Parts Used', 'Notes'], ...sched] },
     { name: 'Year Plan', cols: [30, 30, 18, 10, ...months.map(() => 10)], freeze: 2, rows: [['Area', 'Customer', 'Site', 'Machines', ...months.map(P.monthLabel)], ...rows.map(r => [r.area, r.customer, r.site, r.n, ...months.map(i => { const c = r.cells[i]; if (!c) return ''; const done = c.every(v => v.jobs.every(P.isDone)); return c.length === 1 ? { d: c[0].date, s: done ? 'shortDone' : 'short' } : { v: c.map(v => P.fmtDate(v.date).slice(0, -5)).join(', '), ...(done && { s: 'done' }) }; })])] },
-    { name: 'Machines', cols: [6, 30, 15, 20, 12, 14, 14, 14, 14, 14, 20, 22, 12, 13, 13, 22], freeze: 0, rows: [['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial number', 'Warranty start', 'Warranty until', 'Warranty', 'Page limit', 'Contact', 'Phone', 'PM every (months)', 'Last PM', 'Next PM', 'Missing details'], ...active.map(m => [+m.no || m.no || '', m.customer, m.region, m.location, m.model, m.serial, date(m.start), date(m.expiry), W(m), m.pageLimit || '', ...cts(m), P.intervalOf(m, data.settings), date(lastDone(m.id)?.doneOn), date(nextOpen(m.id)?.date), P.missingInfo(m).join(', ')])] },
+    { name: 'Machines', cols: [6, 30, 15, 20, 12, 14, 14, 14, 14, 14, 20, 22, 12, 13, 13, 22], freeze: 0, rows: [['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone', 'PM Every (Months)', 'Last PM', 'Next PM', 'Missing Details'], ...active.map(m => [+m.no || m.no || '', m.customer, m.region, m.location, m.model, m.serial, date(m.start), date(m.expiry), W(m), m.pageLimit || '', ...cts(m), P.intervalOf(m, data.settings), date(lastDone(m.id)?.doneOn), date(nextOpen(m.id)?.date), P.missingInfo(m).join(', ')])] },
     { name: 'PM Checklist', cols: [60, 10, 10, 14], freeze: 0, rows: [['Task', ...Object.values(P.TASK_RESULT)], ...P.TASKS.map(t => [t[1], '', '', ''])] },
   ];
 }
@@ -659,9 +659,9 @@ function reportView(j) {
   return { m, r,
     company: data.settings.company, logo: data.settings.logo || '', dateText: P.fmtDate(j.doneOn || j.date),
     info: [['Customer', m.customer, 'Model', m.model],
-      ['Location', m.location + (m.location !== m.region ? ', ' + m.region : ''), 'Serial number', m.serial],
-      ['Contact', c ? `${c.name} ${c.phone}` : '', 'Warranty expiry', P.fmtDate(m.expiry)],
-      ['Page counter', num(r.pages), 'Technician', r.tech || '']],
+      ['Location', m.location + (m.location !== m.region ? ', ' + m.region : ''), 'Serial Number', m.serial],
+      ['Contact', c ? `${c.name} ${c.phone}` : '', 'Warranty Expiry', P.fmtDate(m.expiry)],
+      ['Page Counter', num(r.pages), 'Technician', r.tech || '']],
     checklistCols: Object.values(P.TASK_RESULT), checklistKeys: Object.keys(P.TASK_RESULT),
     checklist: P.TASKS.map(([k, t]) => [t, r.tasks && r.tasks[k] ? r.tasks[k] : '']),
     resultOptions: Object.entries(P.RESULTS), result: r.result || '',
@@ -675,8 +675,8 @@ function sheet(j) {
   <table class="info">${v.info.map(row).join('')}</table>
   <h2>Maintenance Checklist</h2><table><tr><th>Task</th>${v.checklistCols.map(t => `<th class="tick">${t}</th>`).join('')}</tr>${v.checklist.map(([t, res]) => `<tr><td>${t}</td>${v.checklistKeys.map(k => `<td class="tick">${k === res ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
   <h2>Overall Result</h2><p>${v.resultOptions.map(([k, t]) => `${v.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
-  <h2>Parts / Consumables Used</h2><div>${e(v.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(v.notes)}</div>
-  <div class="sign"><div class="${v.techSign ? 'signed' : ''}">${v.techSign ? `<img class="custsign" src="${e(v.techSign)}" alt="Technician signature">` : ''}<span>Technician: ${e(v.tech)}<br>Date: ${e(v.dateText)}</span></div><div class="${v.custSign ? 'signed' : ''}">${v.custSign ? `<img class="custsign" src="${e(v.custSign)}" alt="Customer signature">` : ''}<span>Customer: ${e(v.rep)}<br>Date: ${e(v.dateText)}</span></div></div></div>`;
+  <h2>Parts / Consumables Used</h2><div>${e(v.parts) || '<br>'}</div><h2>Findings And Follow-Up Notes</h2><div class="remarks">${e(v.notes)}</div>
+  <div class="sign"><div class="${v.techSign ? 'signed' : ''}">${v.techSign ? `<img class="custsign" src="${e(v.techSign)}" alt="Technician Signature">` : ''}<span>Technician: ${e(v.tech)}<br>Date: ${e(v.dateText)}</span></div><div class="${v.custSign ? 'signed' : ''}">${v.custSign ? `<img class="custsign" src="${e(v.custSign)}" alt="Customer Signature">` : ''}<span>Customer: ${e(v.rep)}<br>Date: ${e(v.dateText)}</span></div></div></div>`;
 }
 function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skipped').map(sheet).join(''); window.print(); }
 
@@ -690,45 +690,45 @@ function sheetData(j) {
 const pdfBlob = js => new Blob([window.PMPDF.build(js.map(sheetData))], { type: 'application/pdf' });
 function pdfName(js) { const m = mach(js[0].machineId), r = js[0].report || {}; return `Epson PM report ${m.serial} ${r.doneOn || js[0].date}.pdf`; }
 async function sharePdf(js) {
-  js = js.filter(j => j.status !== 'skipped'); if (!js.length) return toast('No completed visit to send');
+  js = js.filter(j => j.status !== 'skipped'); if (!js.length) return toast('No Completed Visit To Send');
   const m = mach(js[0].machineId), r = js[0].report || {}, c = P.parseContacts(m.contact)[0];
   const blob = pdfBlob(js), name = pdfName(js);
-  const text = `Hi ${c ? c.name + ' ' : ''}, here is the preventive maintenance report${js.length > 1 ? ` (${js.length} machines)` : ''} for ${m.model} (${m.serial}) at ${m.customer}. Completed ${P.fmtDate(r.doneOn || js[0].date)} by ${r.tech || 'our technician'}. Overall result: ${P.RESULTS[r.result] || ''}. Thank you.`;
+  const text = `Hi ${c ? c.name + ' ' : ''}, Here Is The Preventive Maintenance Report${js.length > 1 ? ` (${js.length} Machines)` : ''} for ${m.model} (${m.serial}) at ${m.customer}. Completed ${P.fmtDate(r.doneOn || js[0].date)} by ${r.tech || 'our technician'}. Overall Result: ${P.RESULTS[r.result] || ''}. Thank You.`;
   try {
     const file = new File([blob], name, { type: 'application/pdf' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Epson PM report', text }); return; }
   } catch (err) { if (err.name === 'AbortError') return; }
   download(name, [blob], 'application/pdf');
   if (c) window.open(`https://wa.me/6${c.phone}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
-  toast('PDF downloaded — attach it in the WhatsApp chat');
+  toast('PDF Downloaded — Attach It In The WhatsApp Chat');
 }
 
 // ---------- Actions ----------
 const act = {
-  excel() { download(`PM schedule ${now}.xlsx`, window.XLSXWriter.workbook(excelSheets()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('Excel file downloaded'); },
-  backup() { download(`Epson PM backup ${now}.json`, [JSON.stringify(data)], 'application/json'); toast('Backup downloaded'); },
+  excel() { download(`PM schedule ${now}.xlsx`, window.XLSXWriter.workbook(excelSheets()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('Excel File Downloaded'); },
+  backup() { download(`Epson PM backup ${now}.json`, [JSON.stringify(data)], 'application/json'); toast('Backup Downloaded'); },
   syncNow() { syncNow(); },
   async exportVisits() {
     let jobs = P.visitJobs(data), deleted = data.tombstones || [];
-    if (!jobs.length && !deleted.length) return toast('No saved visits to send yet');
+    if (!jobs.length && !deleted.length) return toast('No Saved Visits To Send Yet');
     try {
       if (!data.settings.syncKey && /^https?:/.test(location.protocol)) { await syncNow(); jobs = P.visitJobs(data); deleted = data.tombstones || []; }
-      if (!data.settings.syncKey) return await ask('One more step first', `<p>This device does not have the shared sync key yet, so the visits file cannot be locked for the super admin.</p><p><b>Super admin:</b> sign in on your own device, open Settings, tap <b>Save to GitHub → 1. Download locked file</b>, then upload it to GitHub with step 2. When it is published, the technician reopens this site and taps Send again. The super admin never needs to sign in on the technician's device.</p>`, 'Got it', { cancel: 'Close' });
+      if (!data.settings.syncKey) return await ask('One More Step First', `<p>This Device Does Not Have The Shared Sync Key Yet, So The Visits File Cannot Be Locked For The Super Admin.</p><p><b>Super Admin:</b> Sign In On Your Own Device, Open Settings, Tap <b>Save To GitHub → 1. Download Locked File</b>, then upload it to GitHub with step 2. When it is published, the technician reopens this site and taps Send again. The super admin never needs to sign in on the technician'S Device.</p>`, 'Got it', { Cancel: 'Close' });
       const payload = await window.LOCK.enc(data.settings.syncKey, { jobs, deleted });
       const text = JSON.stringify({ format: 'epson-pm-visits-1', exportedAt: new Date().toISOString(), from: me ? me.name : '', payload }, null, 1);
       const name = `Epson PM visits ${now}.json`;
       try {
         const file = new File([text], name, { type: 'application/json' });
-        if (navigator.canShare && navigator.canShare({ files: [file] }) && window.matchMedia('(pointer: coarse)').matches) { await navigator.share({ files: [file], title: 'Epson PM visits to super admin' }); return toast('Visits file ready. Send it to the super admin'); }
+        if (navigator.canShare && navigator.canShare({ files: [file] }) && window.matchMedia('(pointer: coarse)').matches) { await navigator.share({ files: [file], title: 'Epson PM Visits To Super Admin' }); return toast('Visits File Ready. Send It To The Super Admin'); }
       } catch (err) { if (err && err.name === 'AbortError') return; }
       download(name, [text], 'application/json');
-      toast('Visits file downloaded. Send it to the super admin');
+      toast('Visits File Downloaded. Send It To The Super Admin');
     } catch (err) {
       console.error(err);
-      toast('Could not create the visits file. Please try again');
+      toast('Could Not Create The Visits File. Please Try Again');
     }
   },
-  clearToken() { try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } render(); toast('Sync token removed from this device'); },
+  clearToken() { try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } render(); toast('Sync Token Removed From This Device'); },
   logo() { pickFile('image/*', async file => { try {
     const url = URL.createObjectURL(file), img = new Image();
     await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
@@ -736,67 +736,67 @@ const act = {
     cv.width = Math.max(1, Math.round(img.naturalWidth * scale)); cv.height = Math.max(1, Math.round(img.naturalHeight * scale));
     const cx = cv.getContext('2d'); cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
     URL.revokeObjectURL(url);
-    data.settings.logo = cv.toDataURL('image/jpeg', .82); save(); render(); toast('Logo saved. Tap Save to GitHub so every device gets it');
-  } catch { toast('Could not use that image. Try a JPG or PNG file'); } }); },
-  clearLogo() { data.settings.logo = ''; save(); render(); toast('Logo removed. Tap Save to GitHub so every device updates'); },
+    data.settings.logo = cv.toDataURL('image/jpeg', .82); save(); render(); toast('Logo Saved. Tap Save To GitHub So Every Device Gets It');
+  } catch { toast('Could Not Use That Image. Try A JPG Or PNG File'); } }); },
+  clearLogo() { data.settings.logo = ''; save(); render(); toast('Logo Removed. Tap Save To GitHub So Every Device Updates'); },
   importVisits() { pickFile('.json,application/json', async file => {
     let f; try { f = JSON.parse(await file.text()); } catch { /* handled below */ }
-    if (!f || f.format !== 'epson-pm-visits-1' || !f.payload) return toast('This is not a technician visits file');
-    if (!isAdmin()) return toast('Only the super admin can import technician visits');
-    if (!data.settings.syncKey) return toast('Tap Sync now first, then import again');
-    let p; try { p = await window.LOCK.dec(data.settings.syncKey, f.payload); } catch { return toast('Could not open this visits file. It may be from a different database version'); }
+    if (!f || f.format !== 'epson-pm-visits-1' || !f.payload) return toast('This Is Not A Technician Visits File');
+    if (!isAdmin()) return toast('Only The Super Admin Can Import Technician Visits');
+    if (!data.settings.syncKey) return toast('Tap Sync Now First, Then Import Again');
+    let p; try { p = await window.LOCK.dec(data.settings.syncKey, f.payload); } catch { return toast('Could Not Open This Visits File. It May Be From A Different Database Version'); }
     const jobs = Array.isArray(p.jobs) ? p.jobs : [], deleted = Array.isArray(p.deleted) ? p.deleted : [], unknown = jobs.filter(j => !mach(j.machineId)).length;
-    if (!await ask('Import technician visits?', `<p>${plural(jobs.length, 'visit')} from ${e(f.from || 'a technician')}${f.exportedAt ? `, sent ${savedDay(f.exportedAt)}` : ''} will be merged into this device. Newer copies win.${unknown ? `<br>${plural(unknown, 'visit')} for machines not in this database will be skipped.` : ''}${deleted.length ? `<br>${plural(deleted.length, 'deleted visit')} will also be applied.` : ''}</p><p>After importing, use Save to GitHub so every device gets them.</p>`, 'Import visits')) return;
+    if (!await ask('Import Technician Visits?', `<p>${plural(jobs.length, 'Visit')} From ${e(f.from || 'A Technician')}${f.exportedAt ? `, Sent ${savedDay(f.exportedAt)}` : ''} Will Be Merged Into This Device. Newer Copies Win.${unknown ? `<br>${plural(unknown, 'Visit')} For Machines Not In This Database Will Be Skipped.` : ''}${deleted.length ? `<br>${plural(deleted.length, 'Deleted Visit')} Will Also Be Applied.` : ''}</p><p>After Importing, Use Save To GitHub So Every Device Gets Them.</p>`, 'Import visits')) return;
     const r = P.mergeVisits(data, jobs, deleted);
     P.plan(data, now, { keepOpen: true }); P.checkPending(data, master); save(); maybeSyncVisits(); render();
     toast(`Visits synced: ${r.added} new, ${r.updated} updated, ${r.removed} removed`);
   }); },
   restore() { pickFile('.json,application/json', async file => {
     let d; try { d = JSON.parse(await file.text()); } catch { /* handled below */ }
-    if (!d || !Array.isArray(d.machines) || !Array.isArray(d.jobs) || !d.settings) return toast('This is not a backup file from this site');
-    if (data.machines.length && !await ask('Replace everything with this backup?', `<p>The backup has ${plural(d.machines.length, 'machine')} and ${plural(d.jobs.filter(j => j.status === 'done').length, 'saved visit')}. What is on this device now will be replaced.</p>`, 'Replace data', { danger: true })) return;
-    d = P.migrate(d); data = { ...d, settings: { ...P.defaultSettings(), ...d.settings } }; P.checkPending(data, master); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Backup restored');
+    if (!d || !Array.isArray(d.machines) || !Array.isArray(d.jobs) || !d.settings) return toast('This Is Not A Backup File From This Site');
+    if (data.machines.length && !await ask('Replace Everything With This Backup?', `<p>The Backup Has ${plural(d.machines.length, 'Machine')} And ${plural(d.jobs.filter(j => j.status === 'done').length, 'Saved Visit')}. What Is On This Device Now Will Be Replaced.</p>`, 'Replace data', { danger: true })) return;
+    d = P.migrate(d); data = { ...d, settings: { ...P.defaultSettings(), ...d.settings } }; P.checkPending(data, master); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Backup Restored');
   }); },
   import() { pickFile('.xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel', async file => {
-    let res; try { res = /\.csv$/i.test(file.name) ? P.machinesFromCSV(await file.text()) : P.machinesFromSheets(await window.XLSXWriter.read(await file.arrayBuffer())); } catch (x) { return ask('Could not import', `<p>${e(x.message)}</p>`, 'Close'); }
+    let res; try { res = /\.csv$/i.test(file.name) ? P.machinesFromCSV(await file.text()) : P.machinesFromSheets(await window.XLSXWriter.read(await file.arrayBuffer())); } catch (x) { return ask('Could Not Import', `<p>${e(x.message)}</p>`, 'Close'); }
     const fresh = res.machines.filter(m => !mach(m.id)).length, x = res.machines.find(m => m.expiry);
-    if (!await ask('Import machines?', `<p>${plural(fresh, 'new machine')} and ${plural(res.machines.length - fresh, 'machine')} to update. PM history stays.</p>${x ? `<br><p>Date check: warranty for ${e(x.customer)} ends ${P.fmtDate(x.expiry)}.</p>` : ''}${res.skipped.length ? `<br><p class="err">Not imported: ${res.skipped.slice(0, 8).map(s => `row ${s.row} (${s.why})`).join(', ')}${res.skipped.length > 8 ? ` and ${res.skipped.length - 8} more` : ''}</p>` : ''}`, 'Import')) return;
+    if (!await ask('Import Machines?', `<p>${plural(fresh, 'New Machine')} And ${plural(res.machines.length - fresh, 'Machine')} To Update. PM History Stays.</p>${x ? `<br><p>Date Check: Warranty For ${e(x.customer)} Ends ${P.fmtDate(x.expiry)}.</p>` : ''}${res.skipped.length ? `<br><p class="err">Not Imported: ${res.skipped.slice(0, 8).map(s => `Row ${s.row} (${s.why})`).join(', ')}${res.skipped.length > 8 ? ` and ${res.skipped.length - 8} More` : ''}</p>` : ''}`, 'Import')) return;
     res.machines.forEach(m => { const x = mach(m.id); if (!x) data.pending[m.id] = 'new'; else touch(m.id); });
-    P.mergeMachines(data, res.machines); P.checkPending(data, master); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Machines imported');
+    P.mergeMachines(data, res.machines); P.checkPending(data, master); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Machines Imported');
   }); },
   async move(k) {
     const v = visits(data.jobs).find(x => x.key === k), open = v.jobs.filter(j => j.status === 'open');
-    const r = await ask('Change visit date', `<p>${e(v.customer)}, ${e(v.site)}: ${plural(open.length, 'machine')}</p><div class="fields">${field('New date', 'date', v.date < now ? now : v.date, `type="date" min="${now}" max="${maxDate}"`, '', 'full')}</div><br><p class="muted" id="dinfo"></p>`, 'Change date', { check: x => !x.date ? 'Choose a date.' : x.date < now ? 'Choose today or a later date.' : x.date > maxDate ? 'Choose a date within the next 5 years.' : '' });
+    const r = await ask('Change Visit Date', `<p>${e(v.customer)}, ${e(v.site)}: ${plural(open.length, 'Machine')}</p><div class="fields">${field('New Date', 'date', v.date < now ? now : v.date, `type="date" min="${now}" max="${maxDate}"`, '', 'full')}</div><br><p class="muted" id="dinfo"></p>`, 'Change Date', { check: x => !x.date ? 'Choose a date.' : x.date < now ? 'Choose today or a later date.' : x.date > maxDate ? 'Choose a date within the next 5 years.' : '' });
     if (!r) return;
-    open.forEach(j => { j.date = r.date; j.pinned = true; }); save(); location.hash = '#/visit/' + encodeURIComponent(r.date + '|' + k.slice(11)); toast(`Moved to ${P.fmtDay(r.date)}`);
+    open.forEach(j => { j.date = r.date; j.pinned = true; }); save(); location.hash = '#/visit/' + encodeURIComponent(r.date + '|' + k.slice(11)); toast(`Moved To ${P.fmtDay(r.date)}`);
   },
   printVisit(k) { print(visits(data.jobs).find(x => x.key === k).jobs); },
   printJob(k) { print([job(k)]); },
-  pdfJob(k) { const j = job(k); download(pdfName([j]), [pdfBlob([j])], 'application/pdf'); toast('PDF downloaded'); },
+  pdfJob(k) { const j = job(k); download(pdfName([j]), [pdfBlob([j])], 'application/pdf'); toast('PDF Downloaded'); },
   waPdf(k) { sharePdf([job(k)]); },
-  pdfVisit(k) { const js = visits(data.jobs).find(x => x.key === k).jobs.filter(j => j.status !== 'skipped'); download(pdfName(js), [pdfBlob(js)], 'application/pdf'); toast('PDF downloaded'); },
+  pdfVisit(k) { const js = visits(data.jobs).find(x => x.key === k).jobs.filter(j => j.status !== 'skipped'); download(pdfName(js), [pdfBlob(js)], 'application/pdf'); toast('PDF Downloaded'); },
   waVisit(k) { sharePdf(visits(data.jobs).find(x => x.key === k).jobs); },
   showAll() { showAll = true; $('#saved').outerHTML = savedCard(); },
   unskip(k) { const j = job(k); j.status = 'open'; delete j.reason; tombstone(k); save(); maybeSyncVisits(); go('#/record/' + encodeURIComponent(k)); },
-  async undo(k) { if (!await ask('Undo this visit?', '<p>The report is deleted and the PM goes back to planned.</p>', 'Undo visit', { danger: true })) return; const j = job(k); j.status = 'open'; delete j.doneOn; delete j.report; delete j.savedAt; tombstone(k); save(); maybeSyncVisits(); go('#/record'); toast('Visit removed. The PM is planned again'); },
-  async remove(k) { if (!await ask('Delete this visit?', '<p>The report is deleted. Planned PM dates do not change.</p>', 'Delete visit', { danger: true })) return; tombstone(k); data.jobs = data.jobs.filter(j => j.id !== k); save(); maybeSyncVisits(); go('#/record'); toast('Visit deleted'); },
-  async skip(k) { const r = await ask('Skip this PM?', `<div class="fields">${field('Reason', 'reason', '', 'placeholder="Example: customer declined"', '', 'full')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim(), savedAt: new Date().toISOString() }); save(); maybeSyncVisits(); render(); },
+  async undo(k) { if (!await ask('Undo This Visit?', '<p>The Report Is Deleted And The PM Goes Back To Planned.</p>', 'Undo Visit', { danger: true })) return; const j = job(k); j.status = 'open'; delete j.doneOn; delete j.report; delete j.savedAt; tombstone(k); save(); maybeSyncVisits(); go('#/record'); toast('Visit Removed. The PM Is Planned Again'); },
+  async remove(k) { if (!await ask('Delete This Visit?', '<p>The Report Is Deleted. Planned PM Dates Do Not Change.</p>', 'Delete Visit', { danger: true })) return; tombstone(k); data.jobs = data.jobs.filter(j => j.id !== k); save(); maybeSyncVisits(); go('#/record'); toast('Visit Deleted'); },
+  async skip(k) { const r = await ask('Skip This PM?', `<div class="fields">${field('Reason', 'reason', '', 'placeholder="Example: Customer Declined"', '', 'full')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim(), savedAt: new Date().toISOString() }); save(); maybeSyncVisits(); render(); },
   wf(k) { go('#/machines/' + k); },
   async dropNew(k) {
     const m = mach(k);
-    if (jobsOf(k).some(j => j.status === 'done')) return toast('This record has saved visits. Delete those visits first');
-    if (!await ask('Delete this new record?', `<p>${e(m.customer)}, ${e(m.model)}, ${e(m.serial)}. Its planned PM dates are deleted too.</p>`, 'Delete record', { danger: true })) return;
-    data.machines = data.machines.filter(x => x.id !== k); data.jobs = data.jobs.filter(j => j.machineId !== k); delete data.pending[k]; delete data.drafts[k]; save(); render(); toast('Record deleted');
+    if (jobsOf(k).some(j => j.status === 'done')) return toast('This Record Has Saved Visits. Delete Those Visits First');
+    if (!await ask('Delete This New Record?', `<p>${e(m.customer)}, ${e(m.model)}, ${e(m.serial)}. Its Planned PM Dates Are Deleted Too.</p>`, 'Delete Record', { danger: true })) return;
+    data.machines = data.machines.filter(x => x.id !== k); data.jobs = data.jobs.filter(j => j.machineId !== k); delete data.pending[k]; delete data.drafts[k]; save(); render(); toast('Record Deleted');
   },
   addUser() { userDialog(); }, editUser(k) { userDialog(k); }, newPw() { const f = $('#f_newpw'); f.value = window.LOCK.newPassword(); f.select(); },
   async dropUser(k) {
     const u = team.users.find(x => x.id === k);
-    if (!await ask(`Remove ${u.name}?`, '<p>After you save to GitHub, this password no longer opens the site. Machines and visits already on their device stay in that browser.</p>', 'Remove user', { danger: true })) return;
-    await saveTeam(team.users.filter(x => x.id !== k)); render(); toast('User removed');
+    if (!await ask(`Remove ${u.name}?`, '<p>After You Save To GitHub, This Password No Longer Opens The Site. Machines And Visits Already On Their Device Stay In That Browser.</p>', 'Remove User', { danger: true })) return;
+    await saveTeam(team.users.filter(x => x.id !== k)); render(); toast('User Removed');
   },
   addMachine() { machineDialog(); }, editMachine(k) { machineDialog(mach(k)); },
-  async retire(k) { if (!await ask('Remove from schedule?', '<p>Future PM dates are deleted. Past reports are kept, and you can return the machine later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; touch(k); data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed from schedule'); },
-  unretire(k) { mach(k).retired = false; touch(k); P.plan(data, now, { keepOpen: true }); save(); render(); toast('Returned to schedule'); },
+  async retire(k) { if (!await ask('Remove From Schedule?', '<p>Future PM Dates Are Deleted. Past Reports Are Kept, And You Can Return The Machine Later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; touch(k); data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed From Schedule'); },
+  unretire(k) { mach(k).retired = false; touch(k); P.plan(data, now, { keepOpen: true }); save(); render(); toast('Returned To Schedule'); },
 };
 const ADMIN_ACTS = ['import', 'importVisits', 'addMachine', 'editMachine', 'retire', 'unretire', 'dropNew', 'addUser', 'editUser', 'dropUser', 'newPw', 'logo', 'clearLogo'];
 // Embedded file viewers resolve "#/..." against the parent page and go blank, so set the hash directly.
@@ -817,7 +817,7 @@ document.addEventListener('input', ev => {
     const c = ev.target.closest('.check'); if (c) { if (ev.target.tagName === 'SELECT') c.querySelector('input').checked = true; c.classList.remove('miss'); }
     draft();
   }
-  const info = $('#dinfo'); if (info && ev.target.name === 'date') { const d = ev.target.value, js = data.jobs.filter(j => j.date === d && j.status === 'open'); info.textContent = d ? `${P.fmtDay(d)}${P.dayOff(d, '', data.settings.daysOff) ? ' is ' + P.dayOff(d, '', data.settings.daysOff) : ''}. ${js.length ? plural(js.length, 'machine') + ' already planned that day.' : 'Nothing else planned.'}` : ''; }
+  const info = $('#dinfo'); if (info && ev.target.name === 'date') { const d = ev.target.value, js = data.jobs.filter(j => j.date === d && j.status === 'open'); info.textContent = d ? `${P.fmtDay(d)}${P.dayOff(d, '', data.settings.daysOff) ? ' is ' + P.dayOff(d, '', data.settings.daysOff) : ''}. ${js.length ? plural(js.length, 'Machine') + ' Already Planned That Day.' : 'Nothing Else Planned.'}` : ''; }
 });
 document.addEventListener('change', ev => { if (ev.target.name === 'role') $('#pagebox').hidden = ev.target.value === 'admin'; if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.id === 'assetmodel') { assetModel = ev.target.value; refreshAssetOptions(); } if (ev.target.id === 'f_pco') refreshPrinterOptions(); if (ev.target.id === 'f_pprinter') { const b = $('#editPrinterBtn'); if (b) { b.dataset.k = ev.target.value; b.disabled = !ev.target.value; } } });
 

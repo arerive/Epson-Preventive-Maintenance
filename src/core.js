@@ -39,21 +39,21 @@ const modelInfo = m => MODELS[m] || { interval: 6, box: '', rollers: '' };
 /* The 6 original tasks plus the ARK IT GLOBAL job-list items that were not already covered
    (exterior cleaning, roller condition, print quality and ink/maintenance-box levels were duplicates). */
 const TASKS = [
-  ['exterior', 'Clean the printer'],
-  ['paper', 'Inspect paper feed path and rollers'],
-  ['quality', 'Check print quality with a test page'],
-  ['headclean', 'Print head cleaning (if quality out)'],
-  ['alignment', 'Head alignment (if applicable)'],
-  ['supplies', 'Review consumables and maintenance alerts'],
-  ['noises', 'Check for any unusual noises'],
-  ['firmware', 'Update printer firmware'],
-  ['operation', 'Confirm device operation and report faults'],
-  ['feedback', 'Get feedback from end user (EU)'],
-  ['cssticker', 'Check CS sticker info'],
+  ['exterior', 'Clean The Printer'],
+  ['paper', 'Inspect Paper Feed Path And Rollers'],
+  ['quality', 'Check Print Quality With A Test Page'],
+  ['headclean', 'Print Head Cleaning (If Quality Out)'],
+  ['alignment', 'Head Alignment (If Applicable)'],
+  ['supplies', 'Review Consumables And Maintenance Alerts'],
+  ['noises', 'Check For Any Unusual Noises'],
+  ['firmware', 'Update Printer Firmware'],
+  ['operation', 'Confirm Device Operation And Report Faults'],
+  ['feedback', 'Get Feedback From End User (EU)'],
+  ['cssticker', 'Check CS Sticker Info'],
 ];
-const TASK_RESULT = { done: 'Done', na: 'N/A', issue: 'Issue found' };
-const RESULTS = { ok: 'Completed - serviceable', follow: 'Completed - follow-up required', unable: 'Unable to complete' };
-/* "Unable to complete" is a visit, but the PM itself is still outstanding. */
+const TASK_RESULT = { done: 'Done', na: 'N/A', issue: 'Issue Found' };
+const RESULTS = { ok: 'Completed - Serviceable', follow: 'Completed - Follow-Up Required', unable: 'Unable To Complete' };
+/* "Unable To Complete" is a visit, but the PM itself is still outstanding. */
 const isDone = j => j.status === 'done' && j.report.result !== 'unable';
 
 /* Version 1 used a 19-point checklist. Fold it into the six tasks; the original answers stay in report.checks. */
@@ -224,7 +224,7 @@ function machinesFromSheets(sheets) {
 }
 function machinesFromRows(rows) {
   const h = rows.findIndex(r => r.some(c => HEADERS.serial.test(c)));
-  if (h < 0) throw new Error('No "Serial Number" column found. Keep the header row from your database.');
+  if (h < 0) throw new Error('No "Serial Number" Column Found. Keep The Header Row From Your Database.');
   const col = {};
   for (const k in HEADERS) col[k] = rows[h].findIndex(c => HEADERS[k].test(c.replace(/\s+/g, ' ')));
   if (col.phone === col.contact) col.phone = -1;
@@ -235,7 +235,7 @@ function machinesFromRows(rows) {
   const seen = new Set(), machines = [], skipped = [];
   body.forEach((r, i) => {
     const serial = at(r, 'serial').toUpperCase().replace(/\s/g, '');
-    if (!serial || !at(r, 'customer') || seen.has(serial)) { skipped.push({ row: h + i + 2, why: serial ? (seen.has(serial) ? 'serial number repeated' : 'no customer') : 'no serial number' }); return; }
+    if (!serial || !at(r, 'customer') || seen.has(serial)) { skipped.push({ row: h + i + 2, why: serial ? (seen.has(serial) ? 'Serial Number Repeated' : 'No Customer') : 'No Serial Number' }); return; }
     seen.add(serial);
     const region = at(r, 'region'), location = at(r, 'location');
     machines.push({ id: serial, no: at(r, 'no'), customer: at(r, 'customer'), region, location, ...locate(region, location),
@@ -247,12 +247,12 @@ function machinesFromRows(rows) {
 
 // ---------- Warranty ----------
 function warranty(m, now) {
-  if (!m.expiry) return { key: 'unknown', label: 'No date' };
+  if (!m.expiry) return { key: 'unknown', label: 'No Date' };
   const left = daysBetween(now, m.expiry);
   if (left < 0) return { key: 'expired', label: 'Expired', left };
-  return left <= 90 ? { key: 'soon', label: `${left} day${left === 1 ? '' : 's'} left`, left } : { key: 'active', label: 'Active', left };
+  return left <= 90 ? { key: 'soon', label: `${left} Day${left === 1 ? '' : 's'} Left`, left } : { key: 'active', label: 'Active', left };
 }
-const missingInfo = m => [!m.start && 'warranty start', !m.expiry && 'warranty end', !parseContacts(m.contact).length && 'contact number'].filter(Boolean);
+const missingInfo = m => [!m.start && 'Warranty Start', !m.expiry && 'Warranty End', !parseContacts(m.contact).length && 'Contact Number'].filter(Boolean);
 
 // ---------- Planning ----------
 const defaultSettings = () => ({ intervals: {}, areaMonth: {}, perDay: 8, visitsPerDay: 3, planStart: '', company: '', technicians: [], daysOff: [], logo: '', syncKey: '' });
@@ -348,14 +348,14 @@ function mergeMachines(data, incoming) {
   });
   return { added, updated };
 }
-/* The part of the data that belongs in the shared database: machines, plan rules and saved visits.
-   The rules give every device the same PM dates. Planned (open) jobs are rebuilt on each device. */
+/* The part of the data that belongs in the shared database: machines, plan rules and Saved Visits.
+   The rules give every device the same PM Dates. Planned (open) jobs are rebuilt on each device. */
 const visitJobs = data => data.jobs.filter(j => j.status === 'done' || j.status === 'skipped');
 function shared(data) {
   const { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff, logo } = data.settings;
   return { machines: data.machines, settings: { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff, logo: logo || '' }, visits: visitJobs(data), deletedVisits: data.tombstones || [], syncKey: data.settings.syncKey || '' };
 }
-/* Merge saved visits from another device (or the shared database) into this one, by job id.
+/* Merge Saved Visits from another device (or the shared database) into this one, by job id.
    The copy with the later savedAt wins. `deleted` lists visits undone/removed on the other device:
    a tombstone older than the visit it names does nothing, and keeps an older copy from coming back.
    Visits for machines this device does not have are ignored. Call plan() afterwards. */

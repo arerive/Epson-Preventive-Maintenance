@@ -1,13 +1,13 @@
 /* Minimal PDF writer for the maintenance report form. No dependencies, so it also runs in the offline build.
    The layout follows the printed report template exactly (see sheet()/reportView() in app.js):
-   logo + title/date header, two-column info table, tick-box checklist (Done / N/A / Issue found),
+   logo + title/date header, two-column info table, tick-box checklist (Done / N/A / Issue Found),
    overall result checkboxes, parts used, findings box, then signature lines.
    Input is one page-data object per machine visit:
    { title, company, dateText, logo, info: [[label, value, label, value], ...],
-     checklist: [[task, 'done'|'na'|'issue'|'']], checklistCols: ['Done', 'N/A', 'Issue found'],
+     checklist: [[task, 'done'|'na'|'issue'|'']], checklistCols: ['Done', 'N/A', 'Issue Found'],
      resultOptions: [[key, label], ...], result, parts, notes, tech, techSign, rep, sign }
    where sign/techSign/logo are JPEG data URLs (customer/technician signature, report logo) or empty.
-   Legacy { subtitle, rows: [[label, value]], checklist: [[task, 'Done'|'Issue found']] } is still accepted.
+   Legacy { subtitle, rows: [[label, value]], checklist: [[task, 'Done'|'Issue Found']] } is still accepted.
    Output is a Uint8Array PDF (A4). */
 (function (root) {
 'use strict';
@@ -103,9 +103,9 @@ function layout(pages) {
         y = bottom;
       });
     }
-    /* Checklist table with a tick in the Done / N/A / Issue found column. */
+    /* Checklist table with a tick in the Done / N/A / Issue Found column. */
     if ((pg.checklist || []).length) {
-      const cols = (pg.checklistCols && pg.checklistCols.length) ? pg.checklistCols : ['Done', 'N/A', 'Issue found'];
+      const cols = (pg.checklistCols && pg.checklistCols.length) ? pg.checklistCols : ['Done', 'N/A', 'Issue Found'];
       const tickW = 62, taskW = totalW - tickW * cols.length;
       const bounds = [M, M + taskW]; cols.forEach(() => bounds.push(bounds[bounds.length - 1] + tickW));
       const resultCol = res => {
@@ -157,12 +157,12 @@ function layout(pages) {
       });
       y = baseline - 6;
     }
-    /* Parts / consumables used */
+    /* Parts / Consumables Used */
     heading('Parts / Consumables Used');
     wrap(pg.parts, charsFor(totalW - 14, 9.5, false)).forEach(ln => { if (String(ln).trim()) text(ln, M, 9.5, false); else blank(13); });
-    /* Findings and follow-up notes: the notes inside a box (the box continues on the next page if the notes are long). */
+    /* Findings And Follow-Up Notes: the notes inside a box (the box continues on the next page if the notes are long). */
     if (y - 150 < BOTTOM) newPage();
-    heading('Findings and follow-up notes');
+    heading('Findings And Follow-Up Notes');
     const noteLines = wrap(pg.notes, charsFor(totalW - 14, 9.5, false));
     let idx = 0, firstSeg = true;
     while (idx < noteLines.length) {
