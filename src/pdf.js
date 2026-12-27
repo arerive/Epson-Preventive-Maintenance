@@ -72,7 +72,7 @@ function layout(pages) {
     }
     ensure(30); y -= 23;
     const titleY = y;
-    textAt(pg.title || 'Preventive maintenance report', M, titleY, 19, true);
+    textAt(pg.title || 'Preventive Maintenance Report', M, titleY, 19, true);
     if (pg.dateText || pg.date) {
       const label = 'Date: ', dateStr = String(pg.dateText || pg.date);
       const xR = W - M - estW(label, 10, false) - estW(dateStr, 10, true);
@@ -126,7 +126,7 @@ function layout(pages) {
         cols.forEach((c, i) => { const label = String(c).toUpperCase(); textAt(label, bounds[i + 1] + tickW / 2 - estW(label, 8, true) / 2, top - 12.5, 8, true); });
         y = bottom;
       };
-      heading('Maintenance checklist');
+      heading('Maintenance Checklist');
       drawHeader();
       pg.checklist.forEach(([task, result]) => {
         const lines = wrap(task, charsFor(taskW - 14, 9.5, false));
@@ -143,7 +143,7 @@ function layout(pages) {
     }
     /* Overall result: checkbox + label for each option, ticking the selected one. */
     if ((pg.resultOptions || []).length) {
-      heading('Overall result');
+      heading('Overall Result');
       ensure(18); y -= 15;
       let baseline = y, x = M;
       pg.resultOptions.forEach(opt => {
@@ -158,7 +158,7 @@ function layout(pages) {
       y = baseline - 6;
     }
     /* Parts / consumables used */
-    heading('Parts / consumables used');
+    heading('Parts / Consumables Used');
     wrap(pg.parts, charsFor(totalW - 14, 9.5, false)).forEach(ln => { if (String(ln).trim()) text(ln, M, 9.5, false); else blank(13); });
     /* Findings and follow-up notes: the notes inside a box (the box continues on the next page if the notes are long). */
     if (y - 150 < BOTTOM) newPage();
