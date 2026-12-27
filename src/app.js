@@ -551,7 +551,7 @@ async function machineDialog(m) {
   const isNew = !m; m = m || { customer: '', region: '', location: '', model: '', serial: '', start: '', expiry: '', contact: '' };
   const v = await ask(isNew ? 'Add new record' : 'Edit record', `${isNew ? `<p class="muted">Record No. ${P.nextNo(data)} in the database. PM dates are planned for you.</p>` : ''}<div class="fields">
     ${field('Customer (end user) *', 'customer', m.customer, 'list="dl1"')}<datalist id="dl1">${options([...new Set(data.machines.map(x => x.customer))])}</datalist>
-    ${field('Region', 'region', m.region, 'list="dl2"')}<datalist id="dl2">${options([...new Set(data.machines.map(x => x.region))])}</datalist>
+    ${field('Region', 'region', m.region, 'list="dl2"')}<datalist id="dl2">${options([...new Set([...P.AREAS.map(a => a.name), ...data.machines.map(x => x.region)])])}</datalist>
     ${field('Location or department', 'location', m.location)}
     ${field('Model *', 'model', m.model, 'list="dl3"')}<datalist id="dl3">${options(Object.keys(P.MODELS))}</datalist>
     ${field('Serial number *', 'serial', m.serial, isNew ? 'autocapitalize="characters" spellcheck="false"' : 'readonly')}
@@ -593,10 +593,25 @@ function syncCard() {
   <p class="help after">${isAdmin() ? `<b>One-time setup:</b> on GitHub, open Settings → Developer settings → Fine-grained tokens → Generate token. Choose owner <b>arerive</b>, “Only select repositories” → <b>Epson-Preventive-Maintenance</b>, Repository permissions → <b>Contents: Read and write</b>. Send that token once to each technician (e.g. WhatsApp); each person pastes it in this box on their own device. Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost. Without a token, the manual <b>Send my visits</b> / <b>Import technician visits</b> buttons above still work as fallback. With a token saved on this device, <b>Save to GitHub</b> below also publishes machines/users directly.` : `<b>Token:</b> paste the token your super admin sent you and tap <b>Save token</b> — once only. After that, your visits sync automatically and you do not need to send files. Keep the token private and do not share it with anyone. Changed phone? Paste it again on the new phone, or ask the super admin for a fresh one. Without a token, <b>Send my visits to super admin</b> above still works as the manual fallback.`}</p></section>`;
 }
 function printersCard() {
-  const list = [...data.machines].sort((a, b) => (a.customer + a.model + a.serial).localeCompare(b.customer + b.model + b.serial));
-  return `<section class="card"><div class="card-head"><h2>Existing printers</h2><span class="help">${plural(list.length, 'record')}</span></div>
-  <p class="muted">Edit an existing printer's details — customer, location, model, contact, warranty dates and PM interval. The serial number cannot be changed.</p>
-  <div style="max-height:360px;overflow-y:auto">${list.map(m => `<div class="record"><span><strong>${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</strong><small>${m.no ? `No. ${m.no}, ` : ''}${e([m.region, m.location].filter(Boolean).join(' · '))}${m.retired ? ' · retired' : ''}</small></span><button type="button" class="button secondary" data-act="editMachine" data-k="${e(m.id)}">Edit</button></div>`).join('') || '<div class="empty">No printers yet.</div>'}</div></section>`;
+  const companies = [...new Set(data.machines.map(m => m.customer))].sort((a, b) => a.localeCompare(b));
+  const of = c => data.machines.filter(m => m.customer === c).sort((a, b) => (a.model + a.serial).localeCompare(b.model + b.serial));
+  const opt = m => `<option value="${e(m.id)}">${e(m.model)} · ${e(m.serial)}${m.location ? ' · ' + e(m.location) : ''}</option>`;
+  const first = companies.length ? of(companies[0]) : [];
+  return `<section class="card"><div class="card-head"><h2>Existing printers</h2><span class="help">${plural(data.machines.length, 'record')}</span></div>
+  <p class="muted">Pick a company, then pick a printer, then tap Edit to change its details — customer, location, model, contact, warranty dates, area and PM interval. The serial number cannot be changed.</p>
+  <div class="fields">
+    <div class="field"><label for="f_pco">Company</label><select id="f_pco" name="pco">${options(companies)}</select></div>
+    <div class="field"><label for="f_pprinter">Printer</label><select id="f_pprinter" name="pprinter">${first.map(opt).join('') || '<option value="">No printers for this company</option>'}</select></div>
+  </div>
+  <div class="actions after"><button type="button" class="button" id="editPrinterBtn" data-act="editMachine" data-k="${first.length ? e(first[0].id) : ''}"${first.length ? '' : ' disabled'}>Edit printer</button></div>
+  <p class="help after">Moving a printer to a new region? Edit it and set its <b>Area</b> to the state (e.g. Kedah, Sabah, Sarawak). Afterwards tap <b>Save to GitHub</b> below so every device gets the change.</p></section>`;
+}
+function refreshPrinterOptions() {
+  const co = $('#f_pco'), sel = $('#f_pprinter'), btn = $('#editPrinterBtn');
+  if (!co || !sel || !btn) return;
+  const list = data.machines.filter(m => m.customer === co.value).sort((a, b) => (a.model + a.serial).localeCompare(b.model + b.serial));
+  sel.innerHTML = list.map(m => `<option value="${e(m.id)}">${e(m.model)} · ${e(m.serial)}${m.location ? ' · ' + e(m.location) : ''}</option>`).join('') || '<option value="">No printers for this company</option>';
+  btn.dataset.k = list.length ? list[0].id : ''; btn.disabled = !list.length;
 }
 function settings() {
   hero('Settings', `Signed in as ${e(me.name)}`);
@@ -766,7 +781,7 @@ document.addEventListener('input', ev => {
   }
   const info = $('#dinfo'); if (info && ev.target.name === 'date') { const d = ev.target.value, js = data.jobs.filter(j => j.date === d && j.status === 'open'); info.textContent = d ? `${P.fmtDay(d)}${P.dayOff(d, '', data.settings.daysOff) ? ' is ' + P.dayOff(d, '', data.settings.daysOff) : ''}. ${js.length ? plural(js.length, 'machine') + ' already planned that day.' : 'Nothing else planned.'}` : ''; }
 });
-document.addEventListener('change', ev => { if (ev.target.name === 'role') $('#pagebox').hidden = ev.target.value === 'admin'; if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.id === 'assetmodel') { assetModel = ev.target.value; refreshAssetOptions(); } });
+document.addEventListener('change', ev => { if (ev.target.name === 'role') $('#pagebox').hidden = ev.target.value === 'admin'; if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.id === 'assetmodel') { assetModel = ev.target.value; refreshAssetOptions(); } if (ev.target.id === 'f_pco') refreshPrinterOptions(); if (ev.target.id === 'f_pprinter') { const b = $('#editPrinterBtn'); if (b) { b.dataset.k = ev.target.value; b.disabled = !ev.target.value; } } });
 
 // ---------- Router ----------
 const go = h => { if (location.hash === h) render(); else location.hash = h; };

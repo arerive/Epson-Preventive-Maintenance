@@ -189,3 +189,14 @@ test('checklist has the job-list items that were not already covered, without du
     .forEach(k => assert.ok(keys.includes(k), k));
   assert.equal(P.TASKS.find(t => t[0] === 'exterior')[1], 'Clean the printer');
 });
+test('areas cover all Malaysian states and territories, and locate maps towns to them', () => {
+  const names = P.AREAS.map(a => a.name);
+  ['Selangor', 'Kuala Lumpur', 'Putrajaya', 'Negeri Sembilan', 'Melaka', 'Johor', 'Pahang', 'Perak', 'Penang', 'Kedah', 'Perlis', 'Kelantan', 'Terengganu', 'Sabah', 'Sarawak', 'Labuan']
+    .forEach(n => assert.ok(names.includes(n), n));
+  assert.equal(P.locate('Selangor', 'Puchong').area, 'Selangor');
+  assert.equal(P.locate('Kuala Lumpur', 'Cheras').area, 'Kuala Lumpur');
+  assert.equal(P.locate('Kedah', 'Alor Setar').area, 'Kedah');
+  assert.equal(P.locate('Sabah', 'Sandakan').area, 'Sabah');
+  assert.equal(P.locate('Sarawak', 'Miri').area, 'Sarawak');
+  assert.equal(P.locate('Pahang', 'Cameron').area, 'Pahang');
+});

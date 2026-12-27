@@ -93,22 +93,31 @@ function recordVisit(data, { machineId, jobId, doneOn, report, stamp }) {
 // Places are listed in driving order so neighbouring sites land on the same day.
 // trip: outstation, keep the days together inside one working week. dayPerState: long drive between states, never mix them in a day.
 const AREAS = [
-  { name: 'PJ, Damansara & Sungai Buloh', places: ['PJ', 'Petaling Jaya', 'Damansara', 'Sungai Buloh'] },
-  { name: 'Shah Alam, Klang & Puchong', places: ['Puchong', 'Subang Jaya', 'Shah Alam', 'Kota Kemuning', 'Setia Alam', 'Klang'] },
-  { name: 'KL North & Gombak', places: ['Segambut', 'Kepong', 'Sentul', 'Setapak', 'Gombak'] },
-  { name: 'KL Central & South', places: ['Kuala Lumpur', 'Bangsar', 'Kuchai', 'Residensi Pitta', 'Cheras', 'Pandan Indah'] },
-  { name: 'Selangor South & others', places: ['Seri Kembangan', 'Balakong', 'Kajang', 'KSSA', 'Suria Harmoni'] },
-  { name: 'Melaka & Negeri Sembilan', trip: true, places: ['N9', 'Negeri Sembilan', 'Seremban', 'Alor Gajah', 'BBSU', 'Batu Berendam', 'Bukit Piatu', 'Melaka', 'Jasin'] },
-  { name: 'Johor', trip: true, places: ['Johor', 'JB', 'Johor Bahru', 'Tebrau'] },
-  { name: 'Penang, Perak & Cameron', trip: true, dayPerState: true, places: ['Cameron', 'Perak', 'Ipoh', 'Bukit Mertajam', 'Penang'] },
+  { name: 'Selangor', places: ['Selangor', 'PJ', 'Petaling Jaya', 'Damansara', 'Sungai Buloh', 'Puchong', 'Subang Jaya', 'Shah Alam', 'Kota Kemuning', 'Setia Alam', 'Klang', 'Seri Kembangan', 'Balakong', 'Kajang', 'KSSA', 'Suria Harmoni', 'Gombak', 'Cyberjaya', 'Sepang', 'Rawang', 'Bangi', 'Semenyih', 'Banting', 'Tanjung Sepat'] },
+  { name: 'Kuala Lumpur', places: ['Kuala Lumpur', 'KL', 'Bangsar', 'Kuchai', 'Residensi Pitta', 'Cheras', 'Pandan Indah', 'Segambut', 'Kepong', 'Sentul', 'Setapak', 'Wangsa Maju', 'Titiwangsa'] },
+  { name: 'Putrajaya', places: ['Putrajaya'] },
+  { name: 'Negeri Sembilan', trip: true, places: ['Negeri Sembilan', 'N9', 'Seremban', 'Port Dickson', 'Nilai', 'Bahau', 'Jelebu', 'Kuala Pilah'] },
+  { name: 'Melaka', trip: true, places: ['Melaka', 'Alor Gajah', 'Batu Berendam', 'Bukit Piatu', 'Jasin', 'Masjid Tanah', 'Merlimau', 'Ayer Keroh', 'Banda Hilir'] },
+  { name: 'Johor', trip: true, places: ['Johor', 'JB', 'Johor Bahru', 'Tebrau', 'Skudai', 'Kulai', 'Pasir Gudang', 'Iskandar Puteri', 'Batu Pahat', 'Muar', 'Kluang', 'Segamat', 'Pontian', 'Yong Peng'] },
+  { name: 'Pahang', trip: true, places: ['Pahang', 'Kuantan', 'Temerloh', 'Bentong', 'Raub', 'Cameron', 'Cameron Highlands', 'Pekan', 'Jerantut', 'Maran', 'Gambang', 'Kuala Lipis'] },
+  { name: 'Perak', trip: true, places: ['Perak', 'Ipoh', 'Lumut', 'Sitiawan', 'Manjung', 'Teluk Intan', 'Taiping', 'Kuala Kangsar', 'Kampar', 'Tapah', 'Bagan Serai', 'Sungai Siput'] },
+  { name: 'Penang', trip: true, places: ['Penang', 'Pulau Pinang', 'Georgetown', 'Bayan Lepas', 'Bukit Mertajam', 'Butterworth', 'Seberang Perai', 'Seberang Jaya', 'Nibong Tebal', 'Balik Pulau', 'Bukit Tambun'] },
+  { name: 'Kedah', trip: true, places: ['Kedah', 'Alor Setar', 'Sungai Petani', 'Kulim', 'Langkawi', 'Jitra', 'Bedong', 'Gurun', 'Pendang', 'Baling'] },
+  { name: 'Perlis', trip: true, places: ['Perlis', 'Kangar', 'Arau', 'Kuala Perlis'] },
+  { name: 'Kelantan', trip: true, places: ['Kelantan', 'Kota Bharu', 'Pasir Mas', 'Tanah Merah', 'Kuala Krai', 'Gua Musang', 'Bachok', 'Tumpat', 'Wakaf Bharu', 'Pasir Puteh'] },
+  { name: 'Terengganu', trip: true, places: ['Terengganu', 'Kuala Terengganu', 'Kemaman', 'Dungun', 'Marang', 'Besut', 'Jerteh', 'Kuala Berang', 'Hulu Terengganu'] },
+  { name: 'Sabah', trip: true, dayPerState: true, places: ['Sabah', 'Kota Kinabalu', 'Penampang', 'Tuaran', 'Ranau', 'Keningau', 'Beaufort', 'Sandakan', 'Lahad Datu', 'Tawau', 'Kudat', 'Semporna', 'Kota Belud', 'Pappar'] },
+  { name: 'Sarawak', trip: true, dayPerState: true, places: ['Sarawak', 'Kuching', 'Kota Samarahan', 'Sri Aman', 'Sibu', 'Mukah', 'Bintulu', 'Miri', 'Limbang', 'Lawas', 'Kapit', 'Serian', 'Betong'] },
+  { name: 'Labuan', trip: true, places: ['Labuan', 'Wilayah Persekutuan Labuan'] },
 ];
 const REGION_AREA = {
-  'selangor': 'Selangor South & others', 'shah alam': 'Shah Alam, Klang & Puchong', 'kuala lumpur': 'KL Central & South',
-  'cheras': 'KL Central & South', 'johor': 'Johor', 'penang': 'Penang, Perak & Cameron', 'perak': 'Penang, Perak & Cameron',
-  'pahang': 'Penang, Perak & Cameron', 'melaka': 'Melaka & Negeri Sembilan', 'n9': 'Melaka & Negeri Sembilan',
-  'negeri sembilan': 'Melaka & Negeri Sembilan',
+  'selangor': 'Selangor', 'shah alam': 'Selangor', 'kuala lumpur': 'Kuala Lumpur', 'kl': 'Kuala Lumpur',
+  'cheras': 'Kuala Lumpur', 'putrajaya': 'Putrajaya', 'negeri sembilan': 'Negeri Sembilan', 'n9': 'Negeri Sembilan',
+  'melaka': 'Melaka', 'johor': 'Johor', 'pahang': 'Pahang', 'perak': 'Perak', 'penang': 'Penang', 'pulau pinang': 'Penang',
+  'kedah': 'Kedah', 'perlis': 'Perlis', 'kelantan': 'Kelantan', 'terengganu': 'Terengganu', 'sabah': 'Sabah',
+  'sarawak': 'Sarawak', 'labuan': 'Labuan',
 };
-const REGION_STATE = { 'cheras': 'KL', 'kuala lumpur': 'KL', 'shah alam': 'Selangor', 'negeri sembilan': 'N9' };
+const REGION_STATE = { 'cheras': 'KL', 'kuala lumpur': 'KL', 'kl': 'KL', 'putrajaya': 'KL', 'shah alam': 'Selangor', 'negeri sembilan': 'N9', 'n9': 'N9' };
 const PLACE = {};
 AREAS.forEach((a, ai) => a.places.forEach((p, pi) => { PLACE[p.toLowerCase()] = { area: a.name, order: ai * 100 + pi }; }));
 const stateOf = region => REGION_STATE[(region || '').toLowerCase()] || region || '';
