@@ -212,6 +212,7 @@ function dashboard() {
 // ---------- Record visit ----------
 let formJob = '';   // planned PM or saved visit the form was opened for
 let showAll = false, formSign = '', formTechSign = '';   // customer and technician signatures drawn on the pads, kept with the form until submit
+let assetModel = '';   // model filter in Record visit ('' = all models)
 const TECHNICIANS = ['Arif', 'Domo', 'Syahmi', 'Hafizi', 'Azwan'];   // choices in the Record visit dropdown
 const blank = () => ({ tasks: {}, pages: '', minutes: '', result: '', parts: '', notes: '', tech: '', techSign: '', rep: '', custSign: '', doneOn: now });
 const RESULT_PILL = { ok: ['ok', 'Completed'], follow: ['warn', 'Follow-up required'], unable: ['warn', 'Unable to complete'] };
@@ -223,12 +224,15 @@ function record(arg) {
   formSign = r.custSign || ''; formTechSign = r.techSign || '';
   const techs = [...TECHNICIANS];   // keep a previously saved technician visible if it is not in the list
   if (r.tech && !techs.includes(r.tech)) techs.push(r.tech);
+  const models = [...new Set(data.machines.filter(x => !x.retired && x.model).map(x => x.model))].sort();
+  const assets = data.machines.filter(x => (!x.retired || x === m) && (!assetModel || x.model === assetModel || x === m));   // the opened asset always stays in the list
   hero('Preventive maintenance', 'Record a service visit against an asset in the Epson equipment database.');
   return `<div class="bar"><div><strong>${n ? `${plural(n, 'asset')} loaded` : 'Connect the asset database'}</strong><small>${n ? 'Stored in this browser. Nothing is uploaded.' : 'Choose Database Epson.xlsx. It is read in this browser and is not uploaded.'}</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="import">Choose workbook</button>')}<button class="button secondary" data-act="excel"${n ? '' : ' disabled'}>Export to Excel</button></div></div>
   <form id="pm" class="grid" novalidate><section class="card">
     <h2 class="section-title"><span class="step">01</span> Asset &amp; visit</h2>
     <div class="fields">
-      <div class="field full"><label for="asset">Find asset by customer, location, model or serial number *</label><select id="asset" name="asset"${n && !edit ? '' : ' disabled'}>${n ? options([['', 'Search and select an asset'], ...data.machines.filter(x => !x.retired || x === m).map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '') : '<option value="">Choose workbook first</option>'}</select><div class="help">Select a matching asset to fill its database details.</div></div>
+      <div class="field"><label for="assetmodel">Filter by model</label><select id="assetmodel" name="assetmodel">${options([['', 'All models'], ...models], assetModel)}</select></div>
+      <div class="field full"><label for="asset">Find asset by customer, location, model or serial number *</label><select id="asset" name="asset"${n && !edit ? '' : ' disabled'}>${n ? options([['', assets.length ? 'Search and select an asset' : 'No assets for this model'], ...assets.map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '') : '<option value="">Choose workbook first</option>'}</select><div class="help">Select a matching asset to fill its database details. Use the model filter to narrow the list.</div></div>
       ${field('Maintenance date *', 'doneOn', r.doneOn, `type="date" max="${now}"`)}
       <div class="field"><label for="f_tech">Technician *</label><select id="f_tech" name="tech">${options([['', 'Select technician'], ...techs], r.tech)}</select></div>
       ${field('Page counter / meter', 'pages', r.pages, 'type="number" min="0" inputmode="numeric" placeholder="Current reading"')}
@@ -313,6 +317,13 @@ function pickAsset(id) {
   assetWas = id; formJob = ''; save();
   $('#summary').innerHTML = id ? assetSummary(mach(id)) : '';
   try { history.replaceState(null, '', '#/record' + (id ? '/' + id : '')); } catch { /* embedded viewer */ }
+}
+/* Rebuild the asset list for the chosen model, keeping the currently opened asset selectable. */
+function refreshAssetOptions() {
+  const sel = $('#asset'); if (!sel) return;
+  const j = formJob && job(formJob), m = (j && mach(j.machineId)) || (sel.value && mach(sel.value));
+  const list = data.machines.filter(x => (!x.retired || x === m) && (!assetModel || x.model === assetModel || x === m));
+  sel.innerHTML = options([['', list.length ? 'Search and select an asset' : 'No assets for this model'], ...list.map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '');
 }
 function submit(f) {
   const r = readForm(f), id = f.asset.value || (editing() ? job(formJob).machineId : ''), m = mach(id), miss = r.result === 'unable' ? [] : P.TASKS.map(t => t[0]).filter(k => !r.tasks[k]);
@@ -630,7 +641,7 @@ document.addEventListener('input', ev => {
   }
   const info = $('#dinfo'); if (info && ev.target.name === 'date') { const d = ev.target.value, js = data.jobs.filter(j => j.date === d && j.status === 'open'); info.textContent = d ? `${P.fmtDay(d)}${P.dayOff(d, '', data.settings.daysOff) ? ' is ' + P.dayOff(d, '', data.settings.daysOff) : ''}. ${js.length ? plural(js.length, 'machine') + ' already planned that day.' : 'Nothing else planned.'}` : ''; }
 });
-document.addEventListener('change', ev => { if (ev.target.name === 'role') $('#pagebox').hidden = ev.target.value === 'admin'; if (ev.target.id === 'asset') pickAsset(ev.target.value); });
+document.addEventListener('change', ev => { if (ev.target.name === 'role') $('#pagebox').hidden = ev.target.value === 'admin'; if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.id === 'assetmodel') { assetModel = ev.target.value; refreshAssetOptions(); } });
 
 // ---------- Router ----------
 const go = h => { if (location.hash === h) render(); else location.hash = h; };
