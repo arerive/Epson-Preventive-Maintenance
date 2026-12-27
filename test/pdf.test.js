@@ -4,7 +4,7 @@
 const test = require('node:test'), assert = require('node:assert');
 const PDF = require('../src/pdf.js');
 const sign = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg-bytes').toString('base64');
-const page = o => ({ title: 'Preventive maintenance report', company: '', dateText: '27 Dec 2026', logo: '',
+const page = o => ({ title: 'Preventive Maintenance Report', company: '', dateText: '27 Dec 2026', logo: '',
   info: [['Customer', 'Kedai A', 'Model', 'WF-C579R'], ['Location', 'Puchong', 'Serial number', 'S001'],
     ['Contact', 'Ali 0121112222', 'Warranty expiry', '1 Oct 2026'], ['Page counter', '88', 'Technician', 'Arif']],
   checklist: [['Clean the printer', 'done'], ['Check print quality with a test page', 'issue'], ['Update printer firmware', 'na']],
@@ -17,7 +17,7 @@ test('builds a structurally valid PDF with a signature image', () => {
   const pdf = PDF.build([page({})]), s = text(pdf);
   assert.equal(s.slice(0, 8), '%PDF-1.4');
   assert.ok(s.includes('/Filter /DCTDecode'), 'signature image embedded');
-  assert.ok(s.includes('(Preventive maintenance report)'));
+  assert.ok(s.includes('(Preventive Maintenance Report)'));
   assert.ok(s.includes('(Completed - serviceable)'));
   assert.ok(s.includes('\\(worn\\)'), 'parentheses escaped in text');
   assert.ok(!s.includes('(All good except the (worn) roller.)'), 'raw unescaped text is not there');
