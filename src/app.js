@@ -676,7 +676,7 @@ function sheet(j) {
   <h2>Maintenance checklist</h2><table><tr><th>Task</th>${v.checklistCols.map(t => `<th class="tick">${t}</th>`).join('')}</tr>${v.checklist.map(([t, res]) => `<tr><td>${t}</td>${v.checklistKeys.map(k => `<td class="tick">${k === res ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
   <h2>Overall result</h2><p>${v.resultOptions.map(([k, t]) => `${v.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
   <h2>Parts / consumables used</h2><div>${e(v.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(v.notes)}</div>
-  <div class="sign"><div class="${v.techSign ? 'signed' : ''}">${v.techSign ? `<img class="custsign" src="${e(v.techSign)}" alt="Technician signature">` : ''}<span>Technician: ${e(v.tech)}<br>Date:</span></div><div class="${v.custSign ? 'signed' : ''}">${v.custSign ? `<img class="custsign" src="${e(v.custSign)}" alt="Customer signature">` : ''}<span>Customer: ${e(v.rep)}<br>Date and company stamp:</span></div></div></div>`;
+  <div class="sign"><div class="${v.techSign ? 'signed' : ''}">${v.techSign ? `<img class="custsign" src="${e(v.techSign)}" alt="Technician signature">` : ''}<span>Technician: ${e(v.tech)}<br>Date: ${e(v.dateText)}</span></div><div class="${v.custSign ? 'signed' : ''}">${v.custSign ? `<img class="custsign" src="${e(v.custSign)}" alt="Customer signature">` : ''}<span>Customer: ${e(v.rep)}<br>Date: ${e(v.dateText)}</span></div></div></div>`;
 }
 function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skipped').map(sheet).join(''); window.print(); }
 
