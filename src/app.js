@@ -671,11 +671,11 @@ function reportView(j) {
 function sheet(j) {
   const v = reportView(j);
   const row = x => `<tr>${x.slice(0, 2).concat(x.slice(2)).map((cell, i) => `<td>${i % 2 === 0 ? cell : e(cell)}</td>`).join('')}</tr>`;
-  return `<div class="sheet"><header><div>${v.logo ? `<img class="rptlogo" src="${e(v.logo)}" alt="">` : ''}<h1>Preventive maintenance report</h1>${v.company ? `<div>${e(v.company)}</div>` : ''}</div><div>Date: <b>${v.dateText}</b></div></header>
+  return `<div class="sheet"><header><div>${v.logo ? `<img class="rptlogo" src="${e(v.logo)}" alt="">` : ''}<h1>Preventive Maintenance Report</h1>${v.company ? `<div>${e(v.company)}</div>` : ''}</div><div>Date: <b>${v.dateText}</b></div></header>
   <table class="info">${v.info.map(row).join('')}</table>
-  <h2>Maintenance checklist</h2><table><tr><th>Task</th>${v.checklistCols.map(t => `<th class="tick">${t}</th>`).join('')}</tr>${v.checklist.map(([t, res]) => `<tr><td>${t}</td>${v.checklistKeys.map(k => `<td class="tick">${k === res ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
-  <h2>Overall result</h2><p>${v.resultOptions.map(([k, t]) => `${v.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
-  <h2>Parts / consumables used</h2><div>${e(v.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(v.notes)}</div>
+  <h2>Maintenance Checklist</h2><table><tr><th>Task</th>${v.checklistCols.map(t => `<th class="tick">${t}</th>`).join('')}</tr>${v.checklist.map(([t, res]) => `<tr><td>${t}</td>${v.checklistKeys.map(k => `<td class="tick">${k === res ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</table>
+  <h2>Overall Result</h2><p>${v.resultOptions.map(([k, t]) => `${v.result === k ? '☑' : '☐'} ${t}`).join('&emsp;')}</p>
+  <h2>Parts / Consumables Used</h2><div>${e(v.parts) || '<br>'}</div><h2>Findings and follow-up notes</h2><div class="remarks">${e(v.notes)}</div>
   <div class="sign"><div class="${v.techSign ? 'signed' : ''}">${v.techSign ? `<img class="custsign" src="${e(v.techSign)}" alt="Technician signature">` : ''}<span>Technician: ${e(v.tech)}<br>Date: ${e(v.dateText)}</span></div><div class="${v.custSign ? 'signed' : ''}">${v.custSign ? `<img class="custsign" src="${e(v.custSign)}" alt="Customer signature">` : ''}<span>Customer: ${e(v.rep)}<br>Date: ${e(v.dateText)}</span></div></div></div>`;
 }
 function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skipped').map(sheet).join(''); window.print(); }
@@ -683,7 +683,7 @@ function print(js) { $('#print').innerHTML = js.filter(j => j.status !== 'skippe
 /* ---------- PDF report and WhatsApp ---------- */
 function sheetData(j) {
   const v = reportView(j);
-  return { title: 'Preventive maintenance report', company: v.company, dateText: v.dateText, logo: v.logo, info: v.info,
+  return { title: 'Preventive Maintenance Report', company: v.company, dateText: v.dateText, logo: v.logo, info: v.info,
     checklist: v.checklist, checklistCols: v.checklistCols, resultOptions: v.resultOptions, result: v.result,
     parts: v.parts, notes: v.notes, tech: v.tech, techSign: v.techSign, rep: v.rep, sign: v.custSign };
 }
