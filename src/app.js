@@ -513,7 +513,7 @@ const pool = f => data.machines.filter(m => (f === 'retired' || !m.retired) && T
 function machines(arg) {
   if (TESTS[arg]) wf = arg;
   const n = pool('all').length;
-  hero('Machines', 'Warranty, contacts and PM dates for every asset.');
+  hero('Machines', 'Warranty and contacts for every asset.');
   return `<div class="bar"><div><strong>${plural(n, 'asset')} loaded</strong><small>Stored in this browser. Nothing is uploaded.</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="addMachine">Add new record</button>')}<button class="button secondary" data-act="excel">Export to Excel</button></div></div>
   <section class="card"><div class="field"><label for="q">Find asset by customer, location, model or serial number</label><input id="q" type="search" value="${e(q)}" data-in="q"></div>
   <div class="chips">${Object.keys(TESTS).map(k => { const c = pool(k).length; return c || k === 'all' || k === wf ? `<button data-act="wf" data-k="${k}" aria-pressed="${wf === k}">${TESTS[k][0]} (${c})</button>` : ''; }).join('')}</div>
@@ -523,7 +523,7 @@ function machineTable() {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const list = pool(wf).filter(m => { const t = [m.customer, m.region, m.location, m.model, m.serial, m.contact].join(' ').toLowerCase(); return words.every(w => t.includes(w)); });
   if (!list.length) return '<div class="empty">No machines match. Clear the search or choose another filter.</div>';
-  return `<div class="scroll"><table class="cards"><thead><tr><th>Customer</th><th>Model</th><th>Contact</th><th>Warranty until</th><th>Last PM</th><th>Next PM</th></tr></thead><tbody>${list.map(m => { const l = lastDone(m.id), n = nextOpen(m.id), c = P.parseContacts(m.contact)[0], miss = P.missingInfo(m); return `<tr><td><a href="#/machine/${m.id}">${e(m.customer)}</a><br><span class="muted">${e(m.location)}${m.location !== m.region ? ', ' + e(m.region) : ''}</span></td><td>${e(m.model)}<br><span class="muted">${e(m.serial)}</span></td><td>${c ? `${e(c.name)}<br><span class="muted">${e(c.phone)}</span>` : '<span class="err">Missing</span>'}</td><td data-l="Warranty">${m.expiry ? P.fmtDate(m.expiry) + ' ' : ''}${warrantyPill(m)}</td><td data-l="Last PM">${l ? P.fmtDate(l.doneOn) : 'None'}</td><td data-l="Next PM">${n ? `<a href="#/record/${n.id}">${P.fmtDate(n.date)}</a>` : 'None'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  return `<div class="scroll"><table class="cards"><thead><tr><th>Customer</th><th>Model</th><th>Contact</th><th>Warranty until</th></tr></thead><tbody>${list.map(m => { const c = P.parseContacts(m.contact)[0]; return `<tr><td><a href="#/machine/${m.id}">${e(m.customer)}</a><br><span class="muted">${e(m.location)}${m.location !== m.region ? ', ' + e(m.region) : ''}</span></td><td>${e(m.model)}<br><span class="muted">${e(m.serial)}</span></td><td>${c ? `${e(c.name)}<br><span class="muted">${e(c.phone)}</span>` : '<span class="err">Missing</span>'}</td><td data-l="Warranty">${m.expiry ? P.fmtDate(m.expiry) + ' ' : ''}${warrantyPill(m)}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
