@@ -84,9 +84,9 @@ const back = (href, text) => `<a href="${href}">${e(text)}</a>`;
 // ---------- Locked database on GitHub ----------
 const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/arerive/Epson-Preventive-Maintenance/upload/main/data';   // branch that GitHub Pages serves
 const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
-try { localStorage.removeItem('arifpm-gh-token'); } catch { /* storage blocked */ }
+try { localStorage.removeItem('arifpm-gh-token'); } catch { /* storage blocked */ }   // token auto-sync was removed; wipe any token saved during its trial
 let box = window.PM_BOX || null, unlocked = false, fetching;
-let master, me, team, sessionKey = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, and this tab's user key for Sync now. In-memory only.
+let master, me, team, sessionKey = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, and this tab's user key for Sync now. In memory only.
 if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); if (box.format !== window.LOCK.FORMAT) box = null; } catch { /* no copy yet */ }
 async function fetchBox() {
   if (!/^http/.test(location.protocol)) return;
@@ -128,26 +128,22 @@ async function applyDb(db) {
   } else { P.checkPending(data, content); save(); }
   ({ me, team } = db); master = content; if (team) await loadTeam();
 }
-/* Get the latest GitHub database and merge it without asking for the password again. */
+/* Get the latest GitHub database and merge it, without asking for the password again. */
 async function syncNow() {
   if (!/^http/.test(location.protocol)) return toast('Sync needs the website version, not the offline file');
   toast('Checking for updates…');
   const was = box && box.saved;
   await fetchBox();
-  if (box && box.saved !== was && box.saved !== data.dbSaved) {
-    let db; try { db = await window.LOCK.openKey(box, sessionKey); } catch { db = undefined; }
-    if (!db) return toast('Your password was changed. Close and sign in again to sync');
-    await applyDb(db);
-  }
-  render(); toast('Synced with the shared database.');
+  if (!box || box.saved === was || box.saved === data.dbSaved) return toast('Already up to date');
+  let db; try { db = await window.LOCK.openKey(box, sessionKey); } catch { db = undefined; }
+  if (!db) return toast('Your password was changed. Close and sign in again to sync');
+  await applyDb(db); render(); toast('Synced with the shared database');
 }
-
 async function lockFile(f) {
   const b = f.querySelector('button'); b.disabled = true;
-  if (!data.settings.syncKey) { data.settings.syncKey = window.LOCK.newKey(); save(); }   // key that locks technician visit files
-  const content = P.shared(data), sealed = await window.LOCK.seal(content, team), text = JSON.stringify(sealed, null, 1) + '\n';
-  b.disabled = false;
-  download('database.json', [text], 'application/json'); toast('Locked file downloaded. Now upload it to GitHub');
+  if (!data.settings.syncKey) { data.settings.syncKey = window.LOCK.newKey(); save(); }   // key that locks technician visit files for the super admin
+  const sealed = await window.LOCK.seal(P.shared(data), team); b.disabled = false;
+  download('database.json', [JSON.stringify(sealed, null, 1) + '\n'], 'application/json'); toast('Locked file downloaded. Now upload it to GitHub');
 }
 
 // ---------- Users and page access ----------
@@ -412,14 +408,9 @@ const touch = id => { data.pending[id] = data.pending[id] || 'edit'; };
 const tombstone = id => { data.tombstones = [...(data.tombstones || []).filter(t => t.id !== id), { id, at: new Date().toISOString() }]; };
 /* Saved visits changed on this device that the shared database does not have yet. */
 function pendingVisits() {
-  const masterJobs = new Map(((master && master.visits) || []).map(j => [j.id, j]));
-  const baseJobs = syncedState ? syncedState.jobs : new Map([...masterJobs].map(([id, j]) => [id, JSON.stringify(j)])), ids = new Set();
-  P.visitJobs(data).forEach(j => { if (baseJobs.get(j.id) !== JSON.stringify(j)) ids.add(j.id); });
-  (data.tombstones || []).forEach(t => {
-    const waiting = syncedState ? syncedState.deleted.get(t.id) !== t.at
-      : masterJobs.has(t.id) && (!masterJobs.get(t.id).savedAt || t.at > masterJobs.get(t.id).savedAt);
-    if (waiting) ids.add(t.id);
-  });
+  const inDb = new Map(((master && master.visits) || []).map(j => [j.id, j])), ids = new Set();
+  P.visitJobs(data).forEach(j => { const r = inDb.get(j.id); if (!r || JSON.stringify(r) !== JSON.stringify(j)) ids.add(j.id); });
+  (data.tombstones || []).forEach(t => { const r = inDb.get(t.id); if (r && (!r.savedAt || t.at > r.savedAt)) ids.add(t.id); });
   return ids.size;
 }
 async function machineDialog(m) {
@@ -456,14 +447,14 @@ function databaseCard() {
 function publishCard() {
   const n = Object.keys(data.pending).filter(mach).length, users = teamPending(), visits = pendingVisits(), any = n || users || visits;
   return `<form id="lock" class="card"><div class="card-head"><h2>Save to GitHub</h2>${any ? '<span class="pill warn">Changes waiting</span>' : '<span class="pill ok">Up to date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'record'), users && 'user changes', visits && plural(visits, 'saved visit')].filter(Boolean).join(' and ')} on this device only. Save to GitHub so every device gets them.` : 'Do this after you add or change records, users or visits.'}</p>
-    <div class="actions after"><button class="button${any ? '' : ' secondary'}">1. Download locked file</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub</a></div><p class="help after">On GitHub, drop in the downloaded file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again or tap Sync now to check that it says Up to date.</p></form>`;
+    <div class="actions after"><button class="button${any ? '' : ' secondary'}">1. Download locked file</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub</a></div><p class="help after">On GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again to check that it says Up to date.</p></form>`;
 }
 function syncCard() {
   const visits = pendingVisits();
   return `<section class="card"><div class="card-head"><h2>Sync between devices</h2><span class="pill ${visits ? 'warn' : 'ok'}">${visits ? `${plural(visits, 'visit')} waiting` : 'Up to date'}</span></div>
-  <p class="muted">Visits are stored on this device until you send them to the super admin. Database last synced ${data.dbSaved ? savedDay(data.dbSaved) : '—'}.</p>
+  <p class="muted">Machines, plan and (from the super admin) saved visits come from the shared database${data.dbSaved ? `, last synced ${savedDay(data.dbSaved)}` : ''}.</p>
   <div class="actions after"><button type="button" class="button secondary" data-act="syncNow">Sync now</button><button type="button" class="button secondary" data-act="exportVisits">Send my visits to super admin</button>${isAdmin() ? '<button type="button" class="button secondary" data-act="importVisits">Import technician visits</button>' : ''}</div>
-  <p class="help after">After importing visits, use Save to GitHub and upload the downloaded database file so the shared copy includes them.</p></section>`;
+  <p class="help after">Technician: record visits, tap <b>Send my visits</b>, then send the downloaded file to the super admin. Super admin: <b>Import technician visits</b>, then <b>Save to GitHub</b> below so every device gets them. Everyone then taps Sync now or reopens the site.</p></section>`;
 }
 function settings() {
   const s = data.settings, count = f => data.machines.filter(m => !m.retired && f(m)).length;
@@ -596,10 +587,10 @@ const act = {
   pdfVisit(k) { const js = visits(data.jobs).find(x => x.key === k).jobs.filter(j => j.status !== 'skipped'); download(pdfName(js), [pdfBlob(js)], 'application/pdf'); toast('PDF downloaded'); },
   waVisit(k) { sharePdf(visits(data.jobs).find(x => x.key === k).jobs); },
   showAll() { showAll = true; $('#saved').outerHTML = savedCard(); },
-  unskip(k) { const j = job(k); j.status = 'open'; delete j.reason; tombstone(k); save(); go('#/record/' + encodeURIComponent(k)); },
+  unskip(k) { const j = job(k); j.status = 'open'; delete j.reason; save(); go('#/record/' + encodeURIComponent(k)); },
   async undo(k) { if (!await ask('Undo this visit?', '<p>The report is deleted and the PM goes back to planned.</p>', 'Undo visit', { danger: true })) return; const j = job(k); j.status = 'open'; delete j.doneOn; delete j.report; delete j.savedAt; tombstone(k); save(); go('#/record'); toast('Visit removed. The PM is planned again'); },
   async remove(k) { if (!await ask('Delete this visit?', '<p>The report is deleted. Planned PM dates do not change.</p>', 'Delete visit', { danger: true })) return; tombstone(k); data.jobs = data.jobs.filter(j => j.id !== k); save(); go('#/record'); toast('Visit deleted'); },
-  async skip(k) { const r = await ask('Skip this PM?', `<div class="fields">${field('Reason', 'reason', '', 'placeholder="Example: customer declined"', '', 'full')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim(), savedAt: new Date().toISOString() }); save(); render(); },
+  async skip(k) { const r = await ask('Skip this PM?', `<div class="fields">${field('Reason', 'reason', '', 'placeholder="Example: customer declined"', '', 'full')}</div>`, 'Skip PM', { danger: true }); if (!r) return; Object.assign(job(k), { status: 'skipped', reason: r.reason.trim() }); save(); render(); },
   wf(k) { go('#/machines/' + k); },
   async dropNew(k) {
     const m = mach(k);

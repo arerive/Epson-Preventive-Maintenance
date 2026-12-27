@@ -34,15 +34,18 @@ Page access controls what the site shows. It is not strong protection against a 
 
 ### Sync between devices
 
-There is no server, so sync uses files in this repo. The website does not store a GitHub token or upload changes automatically. **Sync now** checks for a newer shared database. To publish changes, the super admin downloads the locked database file with **Save to GitHub**, then uploads it to `data/database.json` and commits it in GitHub.
+There is no server, so sync uses the locked database file plus one small file sent by hand:
 
-Technicians tap **Send my visits to super admin** and send the downloaded encrypted visits file. The super admin chooses **Import technician visits**, then downloads and uploads the updated database. Visits merge by machine and date (the newer copy wins, deletions included). The super admin must publish the database once before technicians can export visits, so it contains the shared sync key.
+1. **Super admin → everyone:** after adding/changing machines, users or visits, the super admin uses **Save to GitHub** as below. Every device then loads the new machines, plan and visits when it next opens the site, or immediately with **Sync now** in Settings (no password re-entry).
+2. **Technician → super admin:** a technician taps **Send my visits to super admin** (Record visit page or Settings) and sends the downloaded encrypted visits file to the super admin. The super admin chooses **Import technician visits** in Settings; visits merge by machine and date (the newer copy wins, deletions included). The super admin then does **Save to GitHub**, and step 1 sends those visits to every device.
+
+The visits file is locked with a sync key kept inside the database, so only people who can open the database can read it. The first time with this version, the super admin must **Save to GitHub** once before technicians can send visits.
 
 Each password opens a personal key, which opens the data key (`src/lock.js`). The data key changes at every save, so a removed user cannot open later versions. Older versions in the Git history still open with the passwords of that time.
 
 To update it, either:
 
-- on the site, sign in as super admin, make the changes in **Settings**, then use **Save to GitHub** to download the locked file and upload it to `data/`, or
+- on the site, sign in as super admin, make the changes in **Settings**, then download the locked file and upload it to `data/`, or
 - put the list in `private/machines.csv` and run `node save-database.mjs`. It needs the super admin password in `private/password.txt`.
 
 `private/` is git-ignored. Do not commit that folder, backups or exported Excel files: they hold customer names, phone numbers and serial numbers, and Epson printers can use the serial number as the default administrator password.
