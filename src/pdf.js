@@ -1,7 +1,7 @@
 /* Minimal PDF writer for the maintenance report form. No dependencies, so it also runs in the offline build.
    Input is one page-data object per machine visit:
    { title, subtitle, rows: [[label, value]], checklist: [[task, result]], notes, tech, techSign, rep, sign }
-   where sign/techSign are JPEG data URLs (customer/technician signature) or empty. Output is a Uint8Array PDF (A4). */
+   where sign/techSign/logo are JPEG data URLs (customer/technician signature, report logo) or empty. Output is a Uint8Array PDF (A4). */
 (function (root) {
 'use strict';
 const W = 595, H = 842, M = 48, TOP = H - M, BOTTOM = M;   // A4 in points, margins
@@ -21,6 +21,18 @@ function jpegBytes(dataUrl) {
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
   return u;
 }
+function jpegSize(u) {
+  if (!u || u[0] !== 0xFF || u[1] !== 0xD8) return null;
+  for (let i = 2; i + 9 < u.length;) {
+    if (u[i] !== 0xFF) { i++; continue; }
+    const marker = u[i + 1];
+    if (marker === 0xC0 || marker === 0xC2) return { w: (u[i + 7] << 8) + u[i + 8], h: (u[i + 5] << 8) + u[i + 6] };
+    if (marker === 0xD8 || marker === 0xD9 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
+    const len = (u[i + 2] << 8) + u[i + 3]; if (len < 2) return null;
+    i += 2 + len;
+  }
+  return null;
+}
 /* Turns the visit pages into physical PDF pages of draw commands, flowing to a new page when full. */
 function layout(pages) {
   const physical = [];
@@ -32,6 +44,14 @@ function layout(pages) {
     const text = (s, x, size = 10, bold = false) => { ensure(size + 6); y -= size + 4; page.ops.push({ k: 't', s: String(s), x, y, size, bold }); };
     const blank = gap => { ensure(gap); y -= gap; };
     const rule = () => { ensure(14); y -= 6; page.ops.push({ k: 'l', x1: M, y1: y, x2: W - M, y2: y }); y -= 10; };
+    const logoImg = jpegBytes(pg.logo), logoSize = logoImg && jpegSize(logoImg);
+    if (logoSize) {
+      const scale = Math.min(160 / logoSize.w, 56 / logoSize.h, 1), lw = Math.max(1, Math.round(logoSize.w * scale)), lh = Math.max(1, Math.round(logoSize.h * scale));
+      ensure(lh + 10); y -= lh + 6;
+      page.imgs[3] = logoImg; (page.imgDims = page.imgDims || {})[3] = logoSize;
+      page.ops.push({ k: 'i', ref: 3, x: W - M - lw, y, w: lw, h: lh });
+      blank(4);
+    }
     text(pg.title || 'Preventive maintenance report', M, 16, true);
     if (pg.subtitle) text(pg.subtitle, M, 11, true);
     rule();
@@ -73,7 +93,7 @@ function contentOf(page) {
 function build(pages) {
   const physical = layout(pages);
   let next = 5;   // 1 catalog, 2 pages, 3 font, 4 font bold
-  physical.forEach(p => { p.pageId = next++; p.contentId = next++; p.imgIds = {}; [1, 2].forEach(n => { if (p.imgs[n]) p.imgIds[n] = next++; }); });
+  physical.forEach(p => { p.pageId = next++; p.contentId = next++; p.imgIds = {}; [1, 2, 3].forEach(n => { if (p.imgs[n]) p.imgIds[n] = next++; }); });
   const objects = [
     { dict: '<< /Type /Catalog /Pages 2 0 R >>' },
     { dict: `<< /Type /Pages /Kids [${physical.map(p => p.pageId + ' 0 R').join(' ')}] /Count ${physical.length} >>` },
@@ -82,11 +102,11 @@ function build(pages) {
   ];
   physical.forEach(p => {
     const content = contentOf(p);
-    const xo = [1, 2].filter(n => p.imgIds[n]).map(n => `/Im${n} ${p.imgIds[n]} 0 R`).join(' ');
+    const xo = [1, 2, 3].filter(n => p.imgIds[n]).map(n => `/Im${n} ${p.imgIds[n]} 0 R`).join(' ');
     const res = xo ? `<< /Font << /F1 3 0 R /F2 4 0 R >> /XObject << ${xo} >> >>` : '<< /Font << /F1 3 0 R /F2 4 0 R >> >>';
     objects.push({ dict: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources ${res} /Contents ${p.contentId} 0 R >>` });
     objects.push({ dict: `<< /Length ${content.length} >>`, stream: content });
-    [1, 2].forEach(n => { if (p.imgIds[n]) objects.push({ dict: `<< /Type /XObject /Subtype /Image /Width 720 /Height 260 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.imgs[n].length} >>`, stream: p.imgs[n] }); });
+    [1, 2, 3].forEach(n => { if (p.imgIds[n]) { const d = (p.imgDims && p.imgDims[n]) || { w: 720, h: 260 }; objects.push({ dict: `<< /Type /XObject /Subtype /Image /Width ${d.w} /Height ${d.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.imgs[n].length} >>`, stream: p.imgs[n] }); } });
   });
   const chunks = [], offsets = [];
   let len = 0;

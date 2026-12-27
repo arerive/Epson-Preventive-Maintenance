@@ -200,3 +200,10 @@ test('areas cover all Malaysian states and territories, and locate maps towns to
   assert.equal(P.locate('Sarawak', 'Miri').area, 'Sarawak');
   assert.equal(P.locate('Pahang', 'Cameron').area, 'Pahang');
 });
+
+test('report logo is carried in shared settings to existing devices', () => {
+  const a = make(); a.settings.logo = 'data:image/jpeg;base64,abc';
+  assert.equal(P.shared(a).settings.logo, 'data:image/jpeg;base64,abc');
+  const b = make(); P.useShared(b, P.shared(a), NOW);
+  assert.equal(b.settings.logo, 'data:image/jpeg;base64,abc');
+});

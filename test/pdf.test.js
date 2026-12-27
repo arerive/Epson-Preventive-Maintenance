@@ -54,3 +54,12 @@ test('text wrapping breaks long words and keeps lines within the width', () => {
   assert.ok(PDF.wrap('x'.repeat(30), 10).every(l => l.length <= 10));
   assert.deepEqual(PDF.wrap('', 10), ['']);
 });
+
+test('a report logo embeds as a third image at its real size', () => {
+  const logoBytes = Buffer.from([0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x64, 0x00, 0xC8, 0x03, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]);
+  const logo = 'data:image/jpeg;base64,' + logoBytes.toString('base64');
+  const s = text(PDF.build([page({ logo, sign: '' })]));
+  assert.ok(s.includes('/Im3'), 'logo image referenced');
+  assert.ok(s.includes('/Width 200') && s.includes('/Height 100'), 'logo dimensions from the JPEG');
+  assert.equal((s.match(/DCTDecode/g) || []).length, 1);
+});
