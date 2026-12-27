@@ -551,19 +551,19 @@ async function machineDialog(m) {
   const isNew = !m; m = m || { customer: '', region: '', location: '', model: '', serial: '', start: '', expiry: '', contact: '' };
   const v = await ask(isNew ? 'Add new record' : 'Edit record', `${isNew ? `<p class="muted">Record No. ${P.nextNo(data)} in the database. PM dates are planned for you.</p>` : ''}<div class="fields">
     ${field('Customer (end user) *', 'customer', m.customer, 'list="dl1"')}<datalist id="dl1">${options([...new Set(data.machines.map(x => x.customer))])}</datalist>
-    <div class="field"><label for="f_region">Region</label><select id="f_region" name="region">${options([['', 'Choose region'], ...new Set([...P.AREAS.map(a => a.name), ...data.machines.map(x => x.region).filter(Boolean), ...(m.region ? [m.region] : [])])], m.region)}</select></div>
+    <div class="field"><label for="f_region">Region</label><select id="f_region" name="region">${options([['', 'Choose region'], ...new Set([...P.AREAS.map(a => a.name), ...data.machines.map(x => x.region).filter(Boolean).filter(r => !['cheras', 'n9', 'shah alam'].includes(r.trim().toLowerCase())), ...(m.region ? [m.region] : [])])], m.region)}</select></div>
     ${field('Location or department', 'location', m.location)}
     ${field('Model *', 'model', m.model, 'list="dl3"')}<datalist id="dl3">${options(Object.keys(P.MODELS))}</datalist>
     ${field('Serial number *', 'serial', m.serial, isNew ? 'autocapitalize="characters" spellcheck="false"' : 'readonly')}
     ${field('Contact name and number', 'contact', m.contact, 'placeholder="Name | 0123456789"')}
     ${field('Warranty start', 'start', m.start, 'type="date"')}${field('Warranty end', 'expiry', m.expiry, 'type="date"')}
-    <div class="field"><label for="f_area">Area</label><select id="f_area" name="area">${options([['', isNew ? 'Choose from location' : 'Keep current area'], ...P.AREAS.map(a => a.name)], '')}</select></div>
+
 </div>`, isNew ? 'Add record' : 'Save', {
     check: v => !v.customer.trim() || !v.model.trim() || !v.serial.trim() ? 'Customer, model and serial number are required.' : isNew && !/^[A-Z0-9-]+$/.test(cleanSerial(v.serial)) ? 'Use only letters, numbers and dashes in the serial number.' : isNew && mach(cleanSerial(v.serial)) ? `This serial number is already in the database (${mach(cleanSerial(v.serial)).customer}).` : v.start && v.expiry && v.expiry < v.start ? 'Warranty end is before warranty start.' : '' });
   if (!v) return;
   Object.keys(v).forEach(k => { v[k] = v[k].trim(); });
   const serial = isNew ? cleanSerial(v.serial) : m.serial, loc = P.locate(v.region, v.location), same = !isNew && v.region === m.region && v.location === m.location;
-  const out = { ...m, ...v, model: v.model.toUpperCase(), serial, id: isNew ? serial : m.id, ...(isNew && { no: P.nextNo(data) }), site: same ? m.site : loc.site, area: v.area || (isNew ? loc.area : m.area) };
+  const out = { ...m, ...v, model: v.model.toUpperCase(), serial, id: isNew ? serial : m.id, ...(isNew && { no: P.nextNo(data) }), site: same ? m.site : loc.site, area: same ? m.area : loc.area };
   const changed = isNew || out.area !== m.area || String(out.interval || '') !== String(m.interval || '') || out.model !== m.model;
   if (isNew) { data.machines.push(out); data.pending[serial] = 'new'; } else { touch(m.id); if (changed) data.jobs = data.jobs.filter(j => j.machineId !== m.id || j.status !== 'open' || j.date <= now || j.pinned); data.machines[data.machines.findIndex(x => x.id === m.id)] = out; }
   P.plan(data, now, { keepOpen: true }); save(); toast(isNew ? `Record No. ${out.no} added` : 'Record saved');
@@ -604,7 +604,7 @@ function printersCard() {
     <div class="field"><label for="f_pprinter">Printer</label><select id="f_pprinter" name="pprinter">${first.map(opt).join('') || '<option value="">No printers for this company</option>'}</select></div>
   </div>
   <div class="actions after"><button type="button" class="button" id="editPrinterBtn" data-act="editMachine" data-k="${first.length ? e(first[0].id) : ''}"${first.length ? '' : ' disabled'}>Edit printer</button></div>
-  <p class="help after">Moving a printer to a new region? Edit it and set its <b>Area</b> to the state (e.g. Kedah, Sabah, Sarawak). Afterwards tap <b>Save to GitHub</b> below so every device gets the change.</p></section>`;
+  <p class="help after">Moving a printer to a new region? Edit it and set its <b>Region</b> to the state (e.g. Kedah, Sabah, Sarawak) — the area follows automatically. Afterwards tap <b>Save to GitHub</b> below so every device gets the change.</p></section>`;
 }
 function refreshPrinterOptions() {
   const co = $('#f_pco'), sel = $('#f_pprinter'), btn = $('#editPrinterBtn');
