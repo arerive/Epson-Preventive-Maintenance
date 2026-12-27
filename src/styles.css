@@ -29,6 +29,11 @@ nav a[aria-current] { color: #fff; background: #ffffff2b; }
 /* Layout */
 .wrap { max-width: 1120px; margin: 24px auto; padding: 0 20px 40px; }
 .credit { text-align: center; color: var(--muted); font-size: 12px; padding: 0 20px 26px; }
+.credit .powered { display: flex; justify-content: center; align-items: center; gap: 18px; margin-top: 9px; }
+.credit .powered a { display: inline-flex; opacity: .6; transition: opacity .15s; }
+.credit .powered a:hover { opacity: 1; }
+.credit .powered svg { width: 20px; height: 20px; fill: currentColor; }
+.credit .powered img { height: 20px; width: auto; }
 .bar { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 14px 17px; background: #e8f4f6; border: 1px solid #c9e4e8; border-radius: 12px; margin-bottom: 19px; }
 .bar strong { display: block; font-size: 14px; } .bar small { color: var(--muted); font-size: 12.5px; }
 .bar-actions, .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
