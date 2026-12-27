@@ -39,8 +39,7 @@ const modelInfo = m => MODELS[m] || { interval: 6, box: '', rollers: '' };
 /* The 6 original tasks plus the ARK IT GLOBAL job-list items that were not already covered
    (exterior cleaning, roller condition, print quality and ink/maintenance-box levels were duplicates). */
 const TASKS = [
-  ['exterior', 'Clean exterior machine including ADF, paper tray, flatbed, bypass tray and all covers that can be opened'],
-  ['scanner', 'Clean scanner glass and document feeder'],
+  ['exterior', 'Clean the printer'],
   ['paper', 'Inspect paper feed path and rollers'],
   ['quality', 'Check print quality with a test page'],
   ['headclean', 'Print head cleaning (if quality out)'],
