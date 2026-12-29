@@ -82,6 +82,62 @@ test('replacement history and sales person stay pending until shared', () => {
   assert.equal(fresh.machines[0].salesPerson, 'Nazrul');
   assert.deepEqual(P.SALES_PERSONS, ['Jimmy', 'Keen', 'Nazrul', 'Razef', 'TY', 'SE']);
 });
+test('linked ink records allow multiple dates per machine and survive shared sync', () => {
+  const d = make(), m = d.machines[0], id = m.id;
+  P.addInkRecord(d, m, 'black', { id: 'ink-1', date: '2026-01-10', quantity: '2' });
+  P.addInkRecord(d, m, 'black', { id: 'ink-2', date: '2026-02-10', quantity: '3' });
+  P.addInkRecord(d, m, 'black', { id: 'ink-3', date: '2026-02-10', quantity: '3' });
+  P.addInkRecord(d, m, 'cyan', { id: 'ink-4', date: '2026-03-10', quantity: '1' });
+  assert.equal(d.inkRecords.length, 4);
+  assert.ok(d.inkRecords.every(r => r.machineId === id));
+  const black = P.consumableRows(m, d.inkRecords).find(x => x.key === 'black');
+  assert.deepEqual(black.history.map(x => [x.date, x.quantity]), [['2026-01-10', 2], ['2026-02-10', 3], ['2026-02-10', 3]]);
+  assert.equal(black.date, '2026-02-10'); assert.equal(black.quantity, 3);
+  assert.equal(P.consumableRows(m, d.inkRecords).find(x => x.key === 'cyan').history.length, 1);
+  const content = JSON.parse(JSON.stringify(P.shared(d))), fresh = P.emptyData(); P.useShared(fresh, content, NOW);
+  assert.equal(fresh.inkRecords.length, 4);
+  assert.deepEqual(fresh.inkRecords.map(x => x.id).sort(), ['ink-1', 'ink-2', 'ink-3', 'ink-4']);
+  assert.equal(P.consumableRows(fresh.machines[0], fresh.inkRecords).find(x => x.key === 'black').history.length, 3);
+  assert.throws(() => P.addInkRecord(fresh, { id: 'UNKNOWN' }, 'black', { date: '2026-01-01', quantity: 1 }), /Unknown machine primary ID/);
+});
+test('linked ink records preserve corrections, cleared values and legacy history', () => {
+  const d = make(), m = d.machines[0];
+  P.addInkRecord(d, m, 'black', { id: 'correct-1', date: '2026-01-10', quantity: '2' });
+  P.addInkRecord(d, m, 'black', { id: 'correct-2', date: '2026-02-10', quantity: '3' });
+  const values = Object.fromEntries(P.CONSUMABLE_ITEMS.flatMap(({ key }) => {
+    const x = P.consumableRows(m, d.inkRecords).find(y => y.key === key); return [[key + 'Date', x.date], [key + 'Quantity', x.quantity]];
+  }));
+  values.blackDate = '2026-03-10'; values.blackQuantity = '4';
+  const corrected = { ...m, consumables: P.consumablesFromValues(values, m.consumables) };
+  P.syncInkRecords(d, corrected, m); d.machines[d.machines.findIndex(x => x.id === m.id)] = corrected;
+  assert.equal(d.inkRecords.filter(x => x.machineId === m.id && x.item === 'black').length, 2);
+  assert.equal(d.inkRecords.find(x => x.id === 'correct-2').date, '2026-03-10');
+  assert.equal(d.inkRecords.find(x => x.id === 'correct-1').date, '2026-01-10');
+
+  const clearValues = Object.fromEntries(P.CONSUMABLE_ITEMS.flatMap(({ key }) => {
+    const x = P.consumableRows(corrected, d.inkRecords).find(y => y.key === key); return [[key + 'Date', x.date], [key + 'Quantity', x.quantity]];
+  }));
+  clearValues.blackDate = ''; clearValues.blackQuantity = '';
+  const cleared = { ...corrected, consumables: P.consumablesFromValues(clearValues, corrected.consumables) };
+  P.syncInkRecords(d, cleared, corrected);
+  const black = P.consumableRows(cleared, d.inkRecords).find(x => x.key === 'black');
+  assert.equal(black.date, ''); assert.equal(black.history.length, 1); assert.ok(d.inkRecords.find(x => x.id === 'correct-2').deleted);
+
+  const old = P.emptyData(); old.version = 2; delete old.inkRecords;
+  old.machines = [{ id: 'OLD', consumables: P.consumablesFromValues({ blackDate: '2025-01-01', blackQuantity: '2' }) }];
+  P.migrate(old);
+  assert.equal(old.version, 3); assert.equal(old.inkRecords[0].machineId, 'OLD');
+  assert.equal(P.consumableRows(old.machines[0], old.inkRecords).find(x => x.key === 'black').history.length, 1);
+  P.checkPending(old, { machines: old.machines, settings: old.settings, visits: [], deletedVisits: [] });
+  assert.equal(old.pending.OLD, 'edit', 'an older shared database must be published with the new collection');
+});
+test('linked ink record inserts remain pending until published', () => {
+  const d = make(), id = d.machines[0].id, before = JSON.parse(JSON.stringify(P.shared(d)));
+  d.pending[id] = 'edit';
+  P.addInkRecord(d, d.machines[0], 'black', { id: 'pending-ink', date: '2026-04-10', quantity: '2' });
+  P.checkPending(d, before); assert.equal(d.pending[id], 'edit');
+  P.checkPending(d, JSON.parse(JSON.stringify(P.shared(d)))); assert.deepEqual(d.pending, {});
+});
 test('day-first columns are detected', () => {
   assert.equal(P.parseDate('5/1/2026', P.dateOrder(['25/1/2026', '5/1/2026'])), '2026-01-05');
   assert.equal(P.parseDate('31/2/2026', 'dmy'), '');
@@ -196,6 +252,16 @@ test('each user opens the locked database with their own password and gets the s
   assert.equal((await LOCK.open(box, 'boss-long-password')).team.users.length, 2);
   const b = P.emptyData(); P.useShared(b, tech.content, NOW);
   assert.deepEqual(b.jobs, P.plan({ ...P.emptyData(), machines: a.machines, settings: a.settings }, NOW).jobs);
+});
+test('the locked shared database carries linked ink records', async () => {
+  const d = make(), m = d.machines[0];
+  P.addInkRecord(d, m, 'black', { id: 'locked-ink', date: '2026-05-01', quantity: '2' });
+  const box = copy(await LOCK.seal(P.shared(d), await makeTeam()));
+  const { content } = await LOCK.open(box, 'boss-long-password');
+  assert.equal(content.inkRecords.length, 1);
+  assert.equal(content.inkRecords[0].machineId, m.id);
+  assert.equal(content.inkRecords[0].item, 'black');
+  assert.equal(content.inkRecords[0].date, '2026-05-01');
 });
 test('a super admin can add, change and remove users without knowing the other passwords', async () => {
   const first = copy(await LOCK.seal(P.shared(make()), await makeTeam())), { team, content } = await LOCK.open(first, 'boss-long-password');
