@@ -394,6 +394,7 @@ let formJob = '';   // planned PM or Saved Visit the form was opened for
 let showAll = false, formSign = '', formTechSign = '';   // customer and technician signatures drawn on the pads, kept with the form until submit
 let assetModel = '';   // model filter in Record Visit ('' = all models)
 const TECHNICIANS = ['Arif', 'Domo', 'Syahmi', 'Hafizi', 'Azwan'];   // choices in the Record Visit dropdown
+const who = () => (me && me.name ? me.name : '');   // the signed-in user, used as the default technician
 const blank = () => ({ tasks: {}, pages: '', result: '', parts: '', notes: '', tech: '', techSign: '', rep: '', custSign: '', doneOn: now });
 const RESULT_PILL = { ok: ['ok', 'Completed'], follow: ['warn', 'Follow-Up Required'], unable: ['warn', 'Unable To Complete'] };
 const resultPill = j => `<span class="pill ${RESULT_PILL[j.report.result][0]}">${RESULT_PILL[j.report.result][1]}</span>`;
@@ -401,9 +402,11 @@ function record(arg) {
   const j = arg && job(arg), m = mach(j ? j.machineId : arg), n = data.machines.filter(x => !x.retired).length, edit = j && j.status === 'done';
   formJob = j && j.status !== 'skipped' ? j.id : '';
   const r = { ...blank(), ...(edit ? { ...j.report, doneOn: j.doneOn } : m && data.drafts[m.id]) };
+  if (!edit) r.tech = who();   // a new visit starts on whoever signed in; the dropdown stays changeable
   formSign = r.custSign || ''; formTechSign = r.techSign || '';
   const techs = [...TECHNICIANS];   // keep a previously saved technician visible if it is not in the list
   if (r.tech && !techs.includes(r.tech)) techs.push(r.tech);
+  if (who() && !techs.includes(who())) techs.push(who());   // the signed-in person is always a choice
   const models = [...new Set(data.machines.filter(x => !x.retired && x.model).map(x => x.model))].sort();
   const assets = data.machines.filter(x => (!x.retired || x === m) && (!assetModel || x.model === assetModel || x === m));   // the opened asset always stays in the list
   hero('Preventive Maintenance', 'Record A Service Visit Against An Asset In The Epson Equipment Database.');
@@ -414,7 +417,7 @@ function record(arg) {
       <div class="field"><label for="assetmodel">Filter By Model</label><select id="assetmodel" name="assetmodel">${options([['', 'All Models'], ...models], assetModel)}</select></div>
       <div class="field full"><label for="asset">Find Asset By Customer, Location, Model Or Serial Number *</label><select id="asset" name="asset"${n && !edit ? '' : ' disabled'}>${n ? options([['', assets.length ? 'Search And Select An Asset' : 'No Assets For This Model'], ...assets.map(x => [x.id, [x.customer, x.model, x.serial, x.location].join(' · ')])], m ? m.id : '') : '<option value="">Choose Workbook First</option>'}</select><div class="help">Select A Matching Asset To Fill Its Database Details. Use The Model Filter To Narrow The List.</div></div>
       ${field('Maintenance Date *', 'doneOn', r.doneOn, `type="date" min="${minDate}" max="${maxDate}"`)}
-      <div class="field"><label for="f_tech">Technician *</label><select id="f_tech" name="tech">${options([['', 'Select Technician'], ...techs], r.tech)}</select></div>
+      <div class="field"><label for="f_tech">Technician *</label><select id="f_tech" name="tech">${options([['', 'Select Technician'], ...techs], r.tech)}</select><div class="help">${edit ? 'Kept From The Saved Visit. Change It If Needed.' : `Already Set To ${e(who() || 'the Signed-In User')}. Change It If Someone Else Did The Visit.`}</div></div>
       ${field('Page Counter / Meter', 'pages', r.pages, 'type="number" min="0" inputmode="numeric" placeholder="Current Reading"')}
     </div>
     <div id="summary">${m ? assetSummary(m) : ''}</div>
