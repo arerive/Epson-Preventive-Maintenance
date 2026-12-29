@@ -14,7 +14,7 @@ a { color: var(--blue); }
 .err { color: var(--red); font-weight: 600; font-size: 13px; }
 
 /* Header */
-.top { background: linear-gradient(115deg, #123c5c, #176b89); color: #fff; padding: 30px max(calc((100vw - 1120px) / 2), 24px) 27px; }
+.top { --gutter: max(calc((100vw - 1120px) / 2), 24px); background: linear-gradient(115deg, #123c5c, #176b89); color: #fff; padding: 30px var(--gutter) 27px; }
 .top-row { display: flex; justify-content: space-between; align-items: center; gap: 8px 24px; flex-wrap: wrap; }
 .brand { font-size: 12px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; opacity: .85; }
 .top h1 { margin: 9px 0 4px; font-size: clamp(25px, 4vw, 36px); line-height: 1.1; text-wrap: balance; }
@@ -29,11 +29,10 @@ nav button:hover { color: #fff; background: #ffffff1a; }
 /* Sign Out reads as the way out of the session, so it is red. */
 nav button[data-act="signout"] { color: #ffb3b3; }
 nav button[data-act="signout"]:hover { color: #fff; background: #ff5a5a2e; }
-/* Sync Now sits on its own row under the tabs. */
-.top-right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
-.top-tools { display: flex; gap: 8px; }
-.top-tools button { font: 650 12.5px/1.35 "Segoe UI", Arial, sans-serif; color: #fff; background: #ffffff26; border: 1px solid #ffffff3d; border-radius: 8px; padding: 6px 13px; cursor: pointer; white-space: nowrap; }
-.top-tools button:hover { background: #ffffff40; border-color: #ffffff5c; }
+/* Sync Now keeps its own full-width strip under the tabs: the second of the two header colours, with room above it. */
+.top-tools { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin: 20px calc(-1 * var(--gutter)) 0; padding: 11px var(--gutter); background: linear-gradient(115deg, #176b89, #123c5c); border-top: 1px solid #ffffff2e; }
+.top-tools button { font: 650 12.5px/1.35 "Segoe UI", Arial, sans-serif; color: #fff; background: #ffffff1f; border: 1px solid #ffffff42; border-radius: 999px; padding: 7px 16px; cursor: pointer; white-space: nowrap; }
+.top-tools button:hover { background: #ffffff33; border-color: #ffffff66; }
 .locked .top-tools { display: none; }
 .top :focus-visible { outline-color: #fff; }
 
@@ -164,7 +163,7 @@ dialog.consumable-dialog { max-height: none; overflow-y: visible; }
 }
 @media (max-width: 760px) {
   .consumable-options { grid-template-columns: 1fr; }
-  .top { padding-top: 22px; } nav { margin: 0 -7px; width: calc(100% + 14px); display: grid; grid-template-columns: repeat(4, auto); } nav a, nav button { text-align: center; padding-inline: 4px; } .top-right { width: 100%; align-items: stretch; } .top-tools { justify-content: flex-end; } .wrap { margin-top: 14px; }
+  .top { padding-top: 22px; } nav { margin: 0 -7px; width: calc(100% + 14px); display: grid; grid-template-columns: repeat(4, auto); } nav a, nav button { text-align: center; padding-inline: 4px; } .top-tools { margin-top: 16px; padding-block: 9px; } .wrap { margin-top: 14px; }
   .halves { grid-template-columns: minmax(0, 1fr); }
   .grid { grid-template-columns: 1fr; } .side { position: static; } .card + .side { margin-top: 0; }
   .bar { align-items: flex-start; flex-direction: column; }
