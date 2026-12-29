@@ -538,7 +538,7 @@ function consumableCard(m, inkRecords) {
     const hasCurrent = !!(x.date || (x.quantity !== '' && x.quantity != null));
     return history.map((r, i) => ({ ...r, current: hasCurrent && i === history.length - 1 })).reverse().map(r => `<tr><td>${e(x.label)}</td><td data-l="Date">${consumableValue(r.date, true)}</td><td data-l="Quantity">${consumableValue(r.quantity)}</td><td data-l="Record">${r.current ? '<span class="pill ok">Current</span>' : r.date || r.quantity !== '' && r.quantity != null ? '<span class="muted">Previous</span>' : '—'}</td></tr>`);
   }).join('');
-  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Add Replacement inserts linked records without deleting earlier history. Select multiple consumables to use one date, with a quantity for each.</p></section>`;
+  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll consumable-scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Add Replacement inserts linked records without deleting earlier history. Select multiple consumables to use one date, with a quantity for each.</p></section>`;
 }
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
@@ -604,18 +604,22 @@ async function machineDialog(m) {
 }
 async function consumableDialog(m) {
   if (!m) return;
+  const option = item => `<div class="consumable-option">
+    <label class="show"><input type="checkbox" name="item_${item.key}" value="1"> ${e(item.label)}</label>
+    <input type="number" name="quantity_${item.key}" min="0" step="any" inputmode="decimal" placeholder="Qty" aria-label="${e(item.label)} Quantity">
+  </div>`;
+  const inkItems = P.CONSUMABLE_ITEMS.filter(item => P.INK_COLOURS.includes(item.key)), otherItems = P.CONSUMABLE_ITEMS.filter(item => !P.INK_COLOURS.includes(item.key));
   const v = await ask('Add Consumable Replacement', `<p class="muted">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</p><div class="fields">
-    <fieldset class="full"><legend>Consumables *</legend><p class="help">Select one or more. Enter a quantity for each selected item.</p><div class="consumable-options">${P.CONSUMABLE_ITEMS.map(item => `
-      <div class="consumable-option">
-        <label class="show"><input type="checkbox" name="item_${item.key}" value="1"> ${e(item.label)}</label>
-        <input type="number" name="quantity_${item.key}" min="0" step="any" inputmode="decimal" placeholder="Qty" aria-label="${e(item.label)} Quantity">
-      </div>`).join('')}</div></fieldset>
+    <fieldset class="full"><legend>Consumables *</legend><p class="help">Select one or more. Enter a quantity for each selected item.</p><div class="consumable-options">${inkItems.map(option).join('')}</div>
+      <label class="show standard-cap-option"><input type="checkbox" name="standardCap" value="1"> Standard Cap <span class="muted">(ink spec only)</span></label>
+      <div class="consumable-options consumable-options-other">${otherItems.map(option).join('')}</div></fieldset>
     ${field('Replacement Date *', 'date', '', `type="date" min="${minDate}" max="${maxDate}"`)}
-  </div><p class="help after">One date is used for every selected consumable. Each selected item keeps its own quantity and replacement record.</p>`, 'Add Replacement', {
+  </div><p class="help after">One date is used for every selected consumable. Standard Cap is an ink specification, not a separate consumable.</p>`, 'Add Replacement', {
     className: 'consumable-dialog',
     check: x => {
       const selected = P.CONSUMABLE_ITEMS.filter(item => x['item_' + item.key]);
       if (!selected.length) return 'Select At Least One Consumable.';
+      if (x.standardCap && !selected.some(item => P.INK_COLOURS.includes(item.key))) return 'Select At Least One Ink Consumable For Standard Cap.';
       if (!x.date) return 'Choose The Replacement Date.';
       for (const item of selected) {
         const q = String(x['quantity_' + item.key] ?? '').trim();
@@ -628,7 +632,8 @@ async function consumableDialog(m) {
   if (!v) return;
   const items = P.CONSUMABLE_ITEMS.filter(item => v['item_' + item.key]);
   if (!items.length) return;
-  items.forEach(item => P.addInkRecord(data, m, item.key, { date: v.date, quantity: v['quantity_' + item.key] }));
+  const standardCap = !!v.standardCap;
+  items.forEach(item => P.addInkRecord(data, m, item.key, { date: v.date, quantity: v['quantity_' + item.key], standardCap: standardCap && P.INK_COLOURS.includes(item.key) }));
   touch(m.id); save(); render(); toast(`${items.length} Replacement${items.length === 1 ? '' : 's'} Added`);
 }
 
@@ -705,12 +710,12 @@ function inkExportRows(machines) {
       const linked = (data.inkRecords || []).filter(r => r && r.machineId === m.id && r.item === item.key);
       if (linked.length) {
         const last = linked[linked.length - 1], current = last && !last.deleted && hasValue(last) ? last : null;
-        linked.forEach(r => rows.push([...base, dateCell(r), r.quantity ?? '', r.deleted ? 'Cleared' : r === current ? 'Current' : 'Previous', r.id || '']));
+        linked.forEach(r => rows.push([...base, dateCell(r), r.quantity ?? '', r.standardCap && P.INK_COLOURS.includes(item.key) ? 'Yes' : 'No', r.deleted ? 'Cleared' : r === current ? 'Current' : 'Previous', r.id || '']));
         return;
       }
       // Older backups may still only have embedded consumable history.
       const currentRow = currentRows.find(x => x.key === item.key), history = currentRow.history || [], hasCurrent = hasValue(currentRow);
-      history.forEach((r, i) => rows.push([...base, r.date ? { d: r.date } : '', r.quantity ?? '', hasCurrent && i === history.length - 1 ? 'Current' : 'Previous', `legacy:${m.id || m.serial}:${item.key}:${i}`]));
+      history.forEach((r, i) => rows.push([...base, r.date ? { d: r.date } : '', r.quantity ?? '', 'No', hasCurrent && i === history.length - 1 ? 'Current' : 'Previous', `legacy:${m.id || m.serial}:${item.key}:${i}`]));
     });
   });
   return rows;
@@ -725,7 +730,7 @@ function excelSheets() {
     { name: 'PM Schedule', cols: [13, 6, 30, 30, 20, 12, 14, 20, 22, 14, 14, 27, 13, 16, 12, ...P.TASKS.map(() => 14), 22, 36], freeze: 0, rows: [['PM Date', 'Day', 'Area', 'Customer', 'Location', 'Model', 'Serial Number', 'Contact', 'Phone', 'Warranty Until', 'Warranty', 'PM Status', 'Completed', 'Technician', 'Page Counter', ...P.TASKS.map(t => t[1]), 'Parts Used', 'Notes'], ...sched] },
     { name: 'Year Plan', cols: [30, 30, 18, 10, ...months.map(() => 10)], freeze: 2, rows: [['Area', 'Customer', 'Site', 'Machines', ...months.map(P.monthLabel)], ...rows.map(r => [r.area, r.customer, r.site, r.n, ...months.map(i => { const c = r.cells[i]; if (!c) return ''; const done = c.every(v => v.jobs.every(P.isDone)); return c.length === 1 ? { d: c[0].date, s: done ? 'shortDone' : 'short' } : { v: c.map(v => P.fmtDate(v.date).slice(0, -5)).join(', '), ...(done && { s: 'done' }) }; })])] },
     { name: 'Machines', cols: [6, 30, 15, 20, 12, 14, 14, 14, 14, 14, 20, 22, 14, 12, 13, 13, 22, ...P.CONSUMABLE_ITEMS.flatMap(() => [16, 14])], freeze: 0, rows: [['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone', 'Sales Person', 'PM Every (Months)', 'Last PM', 'Next PM', 'Missing Details', ...P.CONSUMABLE_ITEMS.flatMap(({ label }) => [`${label} Date`, `${label} Quantity`])], ...active.map(m => [+m.no || m.no || '', m.customer, m.region, m.location, m.model, m.serial, date(m.start), date(m.expiry), W(m), m.pageLimit || '', ...cts(m), m.salesPerson || '', P.intervalOf(m, data.settings), date(lastDone(m.id)?.doneOn), date(nextOpen(m.id)?.date), P.missingInfo(m).join(', '), ...P.consumableRows(m, data.inkRecords).flatMap(x => [x.date ? { d: x.date } : '', x.quantity])])] },
-    { name: 'Ink Records', cols: [30, 20, 12, 14, 22, 16, 14, 16, 36], freeze: 0, rows: [['Customer', 'Location', 'Model', 'Serial Number', 'Consumable', 'Date', 'Quantity', 'Record Status', 'Record ID'], ...inkExportRows(active)] },
+    { name: 'Ink Records', cols: [30, 20, 12, 14, 22, 16, 14, 14, 16, 36], freeze: 0, rows: [['Customer', 'Location', 'Model', 'Serial Number', 'Consumable', 'Date', 'Quantity', 'Standard Cap', 'Record Status', 'Record ID'], ...inkExportRows(active)] },
     { name: 'PM Checklist', cols: [60, 10, 10, 14], freeze: 0, rows: [['Task', ...Object.values(P.TASK_RESULT)], ...P.TASKS.map(t => [t[1], '', '', ''])] },
   ];
 }
