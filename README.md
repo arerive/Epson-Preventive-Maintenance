@@ -18,7 +18,7 @@ To import your own Excel file (.xlsx or .csv), open the site and choose **Choose
 
 For one offline file with the locked database inside, run `node build.mjs` and open `private/ArifPM.html`. It asks for the same passwords.
 
-**Sync Now** and **Save to Database** sit on the header title line, at the right edge: Sync Now pulls the latest shared database and syncs visits, Save to Database publishes the records on this device so every device gets them. Records are saved in that browser on that device first. To sync between devices, see **Sync between devices** in Settings. Use **Settings > Download backup** often as well.
+**Sync Now** and **Save to Database** sit on the header title line, at the right edge: Sync Now pulls the latest shared database and syncs visits, Save to Database publishes the records on this device so every device gets them. Submitting a maintenance record publishes the database by itself — one tap, no extra step — whenever a sync token is saved on that device. Records are saved in that browser on that device first. To sync between devices, see **Sync between devices** in Settings. Use **Settings > Download backup** often as well.
 
 ## Users and page access
 
@@ -41,7 +41,7 @@ There is no server, so sync uses files in this repo. Visits can sync **automatic
 
 1. **One-time token setup:** the super admin creates a fine-grained GitHub token for only this repository with **Contents: Read and write** (GitHub → Settings → Developer settings → Fine-grained tokens) and sends it once to each technician. Each person pastes it once in **Settings → Sync between devices → GitHub auto-sync token** on their device (it is stored locked with the database sync key). Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost.
 2. **Visits auto-sync:** every device merges its visits with the encrypted month files in `data/visits/` and writes back what changed — on sign-in, right after recording a visit, and with **Sync now**. Two devices writing at the same time retry against the fresh copy, so no visit is lost. The super admin's device does the same, so technician visits appear there without any upload by hand.
-3. **Machines, plan and users** live in `data/database.json`. **Any signed-in user** can publish it with **Save to Database** — in the header beside **Sync Now**, or in Settings — as long as a token is saved on that device; without a token the download-and-upload fallback applies. Every device loads a newer database on open or with **Sync now** (no password re-entry).
+3. **Machines, plan and users** live in `data/database.json`. **Any signed-in user** can publish it with **Save to Database** — in the header beside **Sync Now**, or in Settings — as long as a token is saved on that device; without a token the download-and-upload fallback applies. Submitting a maintenance record does the same publish automatically (about a second later) when a token is saved, so a technician never has to press Save to Database after a visit; with no token the record stays on the device and **Send my visits to super admin** is still the hand-off. Every device loads a newer database on open or with **Sync now** (no password re-entry).
 
 Without a token, the manual fallback still works: a technician taps **Send my visits to super admin** and sends the downloaded encrypted visits file; the super admin chooses **Import technician visits**, then **Save to Database**. Visits merge by machine and date (the newer copy wins, deletions included).
 
