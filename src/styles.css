@@ -30,7 +30,7 @@ nav button:hover { color: #fff; background: #ffffff1a; }
 nav button[data-act="signout"] { color: #ffb3b3; }
 nav button[data-act="signout"]:hover { color: #fff; background: #ff5a5a2e; }
 /* Sync Now keeps its own full-width strip under the tabs: the second of the two header colours, with room above it. */
-.top-tools { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin: 20px calc(-1 * var(--gutter)) 0; padding: 11px var(--gutter); background: linear-gradient(115deg, #176b89, #123c5c); border-top: 1px solid #ffffff2e; }
+.top-tools { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin: 24px calc(-1 * var(--gutter)) 18px; padding: 11px var(--gutter); background: linear-gradient(115deg, #176b89, #123c5c); border-top: 1px solid #ffffff2e; }
 .top-tools button { font: 650 12.5px/1.35 "Segoe UI", Arial, sans-serif; color: #fff; background: #ffffff1f; border: 1px solid #ffffff42; border-radius: 999px; padding: 7px 16px; cursor: pointer; white-space: nowrap; }
 .top-tools button:hover { background: #ffffff33; border-color: #ffffff66; }
 .locked .top-tools { display: none; }
@@ -163,7 +163,7 @@ dialog.consumable-dialog { max-height: none; overflow-y: visible; }
 }
 @media (max-width: 760px) {
   .consumable-options { grid-template-columns: 1fr; }
-  .top { padding-top: 22px; } nav { margin: 0 -7px; width: calc(100% + 14px); display: grid; grid-template-columns: repeat(4, auto); } nav a, nav button { text-align: center; padding-inline: 4px; } .top-tools { margin-top: 16px; padding-block: 9px; } .wrap { margin-top: 14px; }
+  .top { padding-top: 22px; } nav { margin: 0 -7px; width: calc(100% + 14px); display: grid; grid-template-columns: repeat(4, auto); } nav a, nav button { text-align: center; padding-inline: 4px; } .top-tools { margin: 18px calc(-1 * var(--gutter)) 14px; padding-block: 9px; } .wrap { margin-top: 14px; }
   .halves { grid-template-columns: minmax(0, 1fr); }
   .grid { grid-template-columns: 1fr; } .side { position: static; } .card + .side { margin-top: 0; }
   .bar { align-items: flex-start; flex-direction: column; }
