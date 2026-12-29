@@ -66,6 +66,12 @@ function ask(title, body, ok, { danger, check, cancel = 'Cancel', className = ''
   return new Promise(res => {
     let result = null;
     d.querySelector('[data-x]').onclick = () => d.close();
+    /* Chips inside a dialog (today / yesterday / last week) fill the field they name, so a date is one tap. */
+    const chips = [...d.querySelectorAll('[data-set]')];
+    const sync = () => chips.forEach(b => { const i = d.querySelector(`[name="${b.dataset.set}"]`); b.setAttribute('aria-pressed', String(!!i && i.value === b.dataset.v)); });
+    chips.forEach(b => b.onclick = () => { const i = d.querySelector(`[name="${b.dataset.set}"]`); if (!i) return; i.value = b.dataset.v; i.dispatchEvent(new Event('change', { bubbles: true })); sync(); });
+    [...new Set(chips.map(b => b.dataset.set))].forEach(n => { const i = d.querySelector(`[name="${n}"]`); if (i) i.oninput = sync; });
+    sync();
     d.querySelector('form').onsubmit = async ev => {
       ev.preventDefault();
       const v = Object.fromEntries(new FormData(ev.target)), b = d.querySelector('[value=ok]'); b.disabled = true;
@@ -79,6 +85,13 @@ function download(name, parts, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(parts, { type })); a.download = name;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+/* A date field with one-tap shortcuts; the browser calendar still opens for older dates. */
+const dateField = (label, name, value) => `<div class="field full"><label for="f_${name}">${label}</label>
+  <input id="f_${name}" name="${name}" type="date" value="${e(value)}" min="${minDate}" max="${maxDate}">
+  <div class="chips date-chips">${[['0', 'Today'], ['1', 'Yesterday'], ['7', 'Last Week']].map(([back, text]) => {
+    const v = P.addDays(now, -Number(back));
+    return `<button type="button" data-set="${name}" data-v="${v}" aria-pressed="${String(v === value)}">${text}</button>`;
+  }).join('')}</div></div>`;
 const options = (list, sel) => list.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${e(v)}"${String(v) === String(sel ?? '') ? ' selected' : ''}>${e(l)}</option>`; }).join('');
 const field = (label, name, value, attr = '', hint = '', cls = '') => `<div class="field ${cls}"><label for="f_${name}">${label}</label><input id="f_${name}" name="${name}" value="${e(value)}" ${attr}>${hint ? `<div class="help">${hint}</div>` : ''}</div>`;
 const facts = (list, cls = '') => `<dl class="asset-summary ${cls}">${list.filter(Boolean).map(([k, v, full]) => `<div${full ? ' class="full"' : ''}><dt>${k}</dt><dd>${v || '—'}</dd></div>`).join('')}</dl>`;
@@ -690,7 +703,7 @@ async function consumableDialog(m) {
     const ink = P.INK_COLOURS.includes(item.key);
     return `<div class="consumable-option">
       <label class="show"><input type="checkbox" name="item_${item.key}" value="1"> ${e(item.label)}</label>
-      <input type="number" name="quantity_${item.key}" min="0" step="any" inputmode="decimal" placeholder="Qty" aria-label="${e(item.label)} Quantity">
+      <input type="number" name="quantity_${item.key}" value="1" min="0" step="any" inputmode="decimal" placeholder="Qty" aria-label="${e(item.label)} Quantity">
       ${ink ? `<label class="show standard-cap-option"><input type="checkbox" name="standardCap_${item.key}" value="1"> Standard Cap</label>` : ''}
     </div>`;
   };
@@ -698,7 +711,7 @@ async function consumableDialog(m) {
   const v = await ask('Add Consumable Replacement', `<p class="muted">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</p><div class="fields">
     <fieldset class="full"><legend>Consumables *</legend><p class="help">Select one or more. Enter a quantity for each selected item. Each ink has its own Standard Cap tick.</p><div class="consumable-options">${inkItems.map(option).join('')}</div>
       <div class="consumable-options consumable-options-other">${otherItems.map(option).join('')}</div></fieldset>
-    ${field('Replacement Date *', 'date', '', `type="date" min="${minDate}" max="${maxDate}"`)}
+    ${dateField('Replacement Date *', 'date', now)}
   </div><p class="help after">One date is used for every selected consumable. Standard Cap is an ink specification, not a separate consumable.</p>`, 'Add Replacement', {
     className: 'consumable-dialog',
     check: x => {
@@ -728,7 +741,7 @@ async function editConsumableDialog(m, record) {
   if (!item) return;
   const ink = P.INK_COLOURS.includes(record.item), date = record.date && record.date.d ? record.date.d : record.date;
   const v = await ask('Edit Consumable Replacement', `<p class="muted">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)} · ${e(item.label)}</p><div class="fields">
-    ${field('Replacement Date *', 'date', date, `type="date" min="${minDate}" max="${maxDate}"`)}
+    ${dateField('Replacement Date *', 'date', date)}
     ${field('Quantity *', 'quantity', record.quantity, 'type="number" min="0" step="any" inputmode="decimal"')}
     ${ink ? `<label class="show standard-cap-option full"><input type="checkbox" name="standardCap" value="1"${record.standardCap ? ' checked' : ''}> Standard Cap <span class="muted">(ink spec only)</span></label>` : ''}
   </div><p class="help after">This changes only the selected replacement row.</p>`, 'Save Changes', {
