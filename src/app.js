@@ -428,8 +428,8 @@ function record(arg) {
       <div class="stat"><span>Saved Visits</span><b>${saved().length}</b></div>
       <span class="pill ${n ? 'ok' : ''}">${edit ? 'Editing a Saved Visit' : n ? 'Workbook ready' : 'No workbook selected'}</span>
       <p class="err" role="alert" id="pmerr" hidden></p>
-      <button class="button"${n ? '' : ' disabled'}>${edit ? 'Save changes' : 'Submit maintenance record'}</button>
-      <div class="note">Saved In This Browser, Then Pushed To GitHub By Itself When A Sync Token Is Saved On This Device. Without A Token, Use “Send My Visits To Super Admin” Below.</div></aside></form>
+      <button class="button"${n ? '' : ' disabled'}>${edit ? 'Save Changes To Database' : 'Save To Database'}</button>
+      <div class="note">Saved In This Browser First, Then Saved To The Database By Itself When A Sync Token Is Saved On This Device. Without A Token, Use “Send My Visits To Super Admin” Below.</div></aside></form>
   ${savedCard()}`;
 }
 const savedRow = j => { const m = mach(j.machineId); return recordRow('#/job/' + encodeURIComponent(j.id), `${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}`, `${P.fmtDate(j.doneOn)} · ${e(j.report.tech)} · ${P.RESULTS[j.report.result]}`, resultPill(j)); };
