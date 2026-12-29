@@ -936,6 +936,12 @@ const act = {
     if (!await ask('Delete This New Record?', `<p>${e(m.customer)}, ${e(m.model)}, ${e(m.serial)}. Its Planned PM Dates Are Deleted Too.</p>`, 'Delete Record', { danger: true })) return;
     data.machines = data.machines.filter(x => x.id !== k); data.jobs = data.jobs.filter(j => j.machineId !== k); data.inkRecords = (data.inkRecords || []).filter(r => r.machineId !== k); delete data.pending[k]; delete data.drafts[k]; save(); render(); toast('Record Deleted');
   },
+  /* Locks the site again without a page refresh: the password screen comes back and this tab forgets who was signed in. */
+  signout() {
+    unlocked = false; me = undefined; team = undefined; master = undefined; sessionKey = null; syncedState = null;
+    const dlg = $('#dialog'); if (dlg.open) dlg.close();
+    $('#notice').hidden = true; render(); $('#f_pw').focus(); toast('Signed Out');
+  },
   addUser() { userDialog(); }, editUser(k) { userDialog(k); }, newPw() { const f = $('#f_newpw'); f.value = window.LOCK.newPassword(); f.select(); },
   async dropUser(k) {
     const u = team.users.find(x => x.id === k);
@@ -996,7 +1002,7 @@ const TAB = { visit: 'machines', job: 'record', machine: 'machines' };
 const tabOf = r => TAB[r] || (routes[r] ? r : 'dashboard');
 function render() {
   document.body.classList.toggle('locked', !unlocked);
-  if (!unlocked) { $('#view').innerHTML = gate(); return; }
+  if (!unlocked) { $('#view').innerHTML = gate(); document.title = 'Epson Preventive Maintenance'; return; }   // no page name left in the tab after signing out
   const [, r = 'dashboard', arg] = location.hash.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
   const name = routes[r] && can(tabOf(r)) ? r : Object.keys(PAGES).find(can);
   $('#view').innerHTML = routes[name](arg); limitLinks();
