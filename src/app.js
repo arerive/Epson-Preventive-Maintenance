@@ -323,12 +323,14 @@ async function userDialog(id) {
 const recordRow = (href, title, sub, pill) => `<a class="record" href="${e(href)}"><span><strong>${title}</strong><small>${sub}</small></span>${pill}</a>`;
 function dashboard() {
   const all = pool('all'), y = +now.slice(0, 4), info = pool('info'), last = saved().slice(0, 5);
-  const { done, total, pct } = P.yearProgress(data, y);
+  const { done } = P.yearProgress(data, y), total = all.length;
+  // Extra visits can make the completed count exceed the asset count; cap only the bar.
+  const pct = total ? Math.round(done / total * 100) : 0;
   const byModel = Object.entries(all.reduce((a, m) => (a[m.model] = (a[m.model] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]), most = byModel[0] ? byModel[0][1] : 1;
   const war = [['active', 'Active'], ['soon', 'Ending In 90 Days'], ['expired', 'Expired'], ['unknown', 'No Date']].map(([k, l]) => [k, l, all.filter(m => P.warranty(m, now).key === k).length]).filter(x => x[2]);
   hero('Dashboard', `${P.fmtDay(now)} · Signed In As ${e(me.name)}`);
   return `<div class="bar"><div><strong>${plural(all.length, 'Asset')} Loaded</strong><small>Synced With The Shared Database${data.dbSaved ? ` · ${savedDay(data.dbSaved)}` : ''}.</small></div><div class="bar-actions"><button class="button secondary" data-act="syncNow">Sync Now</button><button class="button secondary" data-act="excel">Export To Excel</button><a class="button" href="#/record">Record Visit</a></div></div>
-  <section class="card progress"><div class="card-head"><h2>PM Completed In ${y}</h2><span class="help">${pct}% Of The Year Plan</span></div><b>${done}<em> / ${total}</em></b><div class="track" aria-hidden="true"><i style="width:${pct}%"></i></div></section>
+  <section class="card progress"><div class="card-head"><h2>PM Completed In ${y}</h2><span class="help">${pct}% Of Assets</span></div><b>${done}<em> / ${total}</em></b><div class="track" aria-hidden="true"><i style="width:${Math.min(100, pct)}%"></i></div></section>
   <div class="halves"><section class="card"><div class="card-head"><h2>Machines By Model</h2><a class="small" href="#/machines/all">All Machines</a></div><dl class="bars">${byModel.map(([m, n]) => `<div><dt>${e(m)}</dt><dd><i style="width:${(n / most * 100).toFixed(1)}%"></i></dd><dd>${n}</dd></div>`).join('')}</dl></section>
   <div class="stack"><section class="card"><div class="card-head"><h2>Warranty</h2></div><div class="split" aria-hidden="true">${war.map(([k, , n]) => `<i class="${k}" style="flex:${n}"></i>`).join('')}</div>${war.map(([k, l, n]) => `<a class="wrow" href="#/machines/${k}"><i class="${k}"></i><span>${l}</span><b>${n}</b></a>`).join('')}</section>
   ${info.length ? `<section class="card"><div class="card-head"><h2>Needs Attention</h2></div>${recordRow('#/machines/info', `${plural(info.length, 'Machine')} With Missing Details`, 'Warranty Date Or Contact Number', '<span class="pill warn">Incomplete</span>')}</section>` : ''}</div></div>
