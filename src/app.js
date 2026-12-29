@@ -66,12 +66,31 @@ function ask(title, body, ok, { danger, check, cancel = 'Cancel', className = ''
   return new Promise(res => {
     let result = null;
     d.querySelector('[data-x]').onclick = () => d.close();
-    /* Chips inside a dialog (today / yesterday / last week) fill the field they name, so a date is one tap. */
+    /* Date fields inside a dialog: the shortcut chips and the month grid both write the hidden field,
+       redraw the grid on the chosen month and keep the pressed states in step. */
     const chips = [...d.querySelectorAll('[data-set]')];
-    const sync = () => chips.forEach(b => { const i = d.querySelector(`[name="${b.dataset.set}"]`); b.setAttribute('aria-pressed', String(!!i && i.value === b.dataset.v)); });
-    chips.forEach(b => b.onclick = () => { const i = d.querySelector(`[name="${b.dataset.set}"]`); if (!i) return; i.value = b.dataset.v; i.dispatchEvent(new Event('change', { bubbles: true })); sync(); });
-    [...new Set(chips.map(b => b.dataset.set))].forEach(n => { const i = d.querySelector(`[name="${n}"]`); if (i) i.oninput = sync; });
-    sync();
+    const paint = () => {
+      chips.forEach(b => { const i = d.querySelector(`[name="${b.dataset.set}"]`); b.setAttribute('aria-pressed', String(!!i && i.value === b.dataset.v)); });
+      d.querySelectorAll('[data-cal-value]').forEach(line => { const i = d.querySelector(`[name="${line.dataset.calValue}"]`); line.textContent = i && i.value ? P.fmtDay(i.value) : 'No Date Chosen'; });
+    };
+    const pick = (name, value) => {
+      const i = d.querySelector(`[name="${name}"]`); if (!i) return;
+      i.value = value; i.dispatchEvent(new Event('change', { bubbles: true }));
+      const box = d.querySelector(`[data-cal="${name}"]`); if (box) box.outerHTML = calendar(name, value, P.monthKey(P.monthIdx(value || now)));
+      paint();
+    };
+    chips.forEach(b => b.onclick = () => pick(b.dataset.set, b.dataset.v));
+    d.querySelector('form').addEventListener('click', ev => {
+      const day = ev.target.closest('[data-cal-day]');
+      if (day) return pick(day.closest('[data-cal]').dataset.cal, day.dataset.calDay);
+      const move = ev.target.closest('[data-cal-move]');
+      if (move) {
+        const box = move.closest('[data-cal]'), name = box.dataset.cal, i = d.querySelector(`[name="${name}"]`);
+        box.outerHTML = calendar(name, i.value, P.monthKey(P.monthIdx(box.dataset.month + '-01') + Number(move.dataset.calMove)));
+        paint();
+      }
+    });
+    paint();
     d.querySelector('form').onsubmit = async ev => {
       ev.preventDefault();
       const v = Object.fromEntries(new FormData(ev.target)), b = d.querySelector('[value=ok]'); b.disabled = true;
@@ -85,9 +104,29 @@ function download(name, parts, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(parts, { type })); a.download = name;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-/* A date field with one-tap shortcuts; the browser calendar still opens for older dates. */
-const dateField = (label, name, value) => `<div class="field full"><label for="f_${name}">${label}</label>
-  <input id="f_${name}" name="${name}" type="date" value="${e(value)}" min="${minDate}" max="${maxDate}">
+/* A month grid for choosing a date: big day buttons, month arrows, today outlined. The chosen
+   date lives in a hidden field named after the form control, so FormData still reads it. */
+const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEK = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];   // Monday first
+function calendar(name, value, month) {
+  const idx = month ? P.monthIdx(month + '-01') : P.monthIdx(value || now), first = P.monthKey(idx) + '-01';
+  const blanks = (P.dow(first) + 6) % 7, days = P.daysBetween(first, P.addDays(P.monthKey(idx + 1) + '-01', -1)) + 1;
+  const cells = Array.from({ length: blanks }, () => '<span class="cal-blank"></span>');
+  for (let i = 1; i <= days; i++) {
+    const iso = first.slice(0, 8) + String(i).padStart(2, '0');
+    cells.push(`<button type="button" data-cal-day="${iso}" aria-label="${P.fmtDay(iso)}" aria-pressed="${String(iso === value)}"${iso === now ? ' class="today"' : ''}>${i}</button>`);
+  }
+  return `<div class="cal" data-cal="${name}" data-month="${P.monthKey(idx)}">
+    <div class="cal-head"><button type="button" class="cal-arrow" data-cal-move="-1" aria-label="Previous Month">‹</button>
+      <strong>${FULL_MONTHS[idx % 12]} ${Math.floor(idx / 12)}</strong>
+      <button type="button" class="cal-arrow" data-cal-move="1" aria-label="Next Month">›</button></div>
+    <div class="cal-grid">${WEEK.map(([, l]) => `<span class="dow">${l}</span>`).join('')}${cells.join('')}</div></div>`;
+}
+/* A date field: the calendar grid plus Today / Yesterday / Last Week shortcuts. */
+const dateField = (label, name, value) => `<div class="field full"><div class="label">${label}</div>
+  <input type="hidden" name="${name}" value="${e(value)}">
+  <p class="cal-value" data-cal-value="${name}">${value ? P.fmtDay(value) : 'No Date Chosen'}</p>
+  ${calendar(name, value)}
   <div class="chips date-chips">${[['0', 'Today'], ['1', 'Yesterday'], ['7', 'Last Week']].map(([back, text]) => {
     const v = P.addDays(now, -Number(back));
     return `<button type="button" data-set="${name}" data-v="${v}" aria-pressed="${String(v === value)}">${text}</button>`;

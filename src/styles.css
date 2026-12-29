@@ -129,6 +129,20 @@ td select { padding: 7px; min-width: 130px; }
 .chips button:hover { background: var(--tint); } .chips button[aria-pressed=true] { background: var(--blue); color: #fff; border-color: var(--blue); }
 /* Shortcut chips under a date field inside a dialog: the field's own gap spaces them. */
 .date-chips { margin: 0; }
+/* Date picker: a plain month grid with big day buttons reads better than the browser's tiny calendar. */
+.cal { border: 1px solid var(--line); border-radius: 11px; padding: 10px 11px; background: #fff; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.cal-head strong { font-size: 14px; }
+.cal-arrow { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #cdd9e0; border-radius: 9px; background: #fff; color: var(--blue); font-size: 18px; line-height: 1; cursor: pointer; }
+.cal-arrow:hover { background: var(--tint); }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-grid .dow { padding: 2px 0 4px; text-align: center; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.cal-blank { min-height: 32px; }
+.cal-grid button { min-height: 32px; border: 1px solid transparent; border-radius: 8px; background: var(--tint); color: var(--ink); font: 650 13.5px/1 "Segoe UI", Arial, sans-serif; cursor: pointer; }
+.cal-grid button:hover { background: #dcebef; }
+.cal-grid button.today { border-color: var(--teal); }
+.cal-grid button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+.cal-value { font-size: 14px; font-weight: 700; color: var(--blue); }
 
 /* Dashboard */
 .halves { display: grid; grid-template-columns: 1fr 1fr; gap: 19px; } .halves > .card + .card { margin-top: 0; } .halves + .card, .card + .halves { margin-top: 19px; }
@@ -152,7 +166,8 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px 
 dialog { border: 0; border-radius: 13px; padding: 22px; width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; color: inherit; }
 dialog::backdrop { background: #0f2636a6; }
 dialog h2 { margin-bottom: 8px; } dialog .fields { margin-top: 14px; } dialog .err { margin-top: 12px; } dialog .actions { margin-top: 18px; justify-content: flex-end; }
-dialog.consumable-dialog { max-height: none; overflow-y: visible; }
+/* The consumable dialog now holds a month grid, so it scrolls inside the screen instead of running off it. */
+dialog.consumable-dialog { max-height: calc(100dvh - 24px); overflow-y: auto; }
 .consumable-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .consumable-option { display: grid; grid-template-columns: minmax(0, 1fr) 82px; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .consumable-option .show { margin-top: 0; min-width: 0; }
