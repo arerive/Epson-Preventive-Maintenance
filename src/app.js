@@ -80,15 +80,26 @@ function ask(title, body, ok, { danger, check, cancel = 'Cancel', className = ''
       paint();
     };
     chips.forEach(b => b.onclick = () => pick(b.dataset.set, b.dataset.v));
-    d.querySelector('form').addEventListener('click', ev => {
+    const form = d.querySelector('form');
+    const jump = (name, month) => {   // redraw the grid on another month, keeping the chosen date
+      const box = d.querySelector(`[data-cal="${name}"]`), i = d.querySelector(`[name="${name}"]`);
+      if (!box) return;
+      box.outerHTML = calendar(name, i.value, month); paint();
+    };
+    form.addEventListener('click', ev => {
       const day = ev.target.closest('[data-cal-day]');
       if (day) return pick(day.closest('[data-cal]').dataset.cal, day.dataset.calDay);
       const move = ev.target.closest('[data-cal-move]');
-      if (move) {
-        const box = move.closest('[data-cal]'), name = box.dataset.cal, i = d.querySelector(`[name="${name}"]`);
-        box.outerHTML = calendar(name, i.value, P.monthKey(P.monthIdx(box.dataset.month + '-01') + Number(move.dataset.calMove)));
-        paint();
-      }
+      if (move) { const box = move.closest('[data-cal]'); jump(box.dataset.cal, P.monthKey(P.monthIdx(box.dataset.month + '-01') + Number(move.dataset.calMove))); }
+    });
+    /* Month and year dropdowns jump straight there, so no tapping through months one by one. */
+    form.addEventListener('change', ev => {
+      const sel = ev.target.closest?.('[data-cal-month], [data-cal-year]');
+      if (!sel) return;
+      const box = sel.closest('[data-cal]'), name = box.dataset.cal;
+      jump(name, `${box.querySelector('[data-cal-year]').value}-${box.querySelector('[data-cal-month]').value}`);
+      const again = d.querySelector(`[data-cal="${name}"]`).querySelector(sel.dataset.calMonth ? '[data-cal-month]' : '[data-cal-year]');
+      again?.focus();
     });
     paint();
     d.querySelector('form').onsubmit = async ev => {
@@ -116,9 +127,13 @@ function calendar(name, value, month) {
     const iso = first.slice(0, 8) + String(i).padStart(2, '0');
     cells.push(`<button type="button" data-cal-day="${iso}" aria-label="${P.fmtDay(iso)}" aria-pressed="${String(iso === value)}"${iso === now ? ' class="today"' : ''}>${i}</button>`);
   }
+  const year = Math.floor(idx / 12), monthNo = idx % 12 + 1;
+  const years = [];   // any year the field may hold, plus the five either side of today
+  for (let y = Math.min(+minDate.slice(0, 4), value ? +value.slice(0, 4) : +now.slice(0, 4)); y <= Math.max(+maxDate.slice(0, 4), value ? +value.slice(0, 4) : +now.slice(0, 4)); y++) years.push(y);
   return `<div class="cal" data-cal="${name}" data-month="${P.monthKey(idx)}">
     <div class="cal-head"><button type="button" class="cal-arrow" data-cal-move="-1" aria-label="Previous Month">‹</button>
-      <strong>${FULL_MONTHS[idx % 12]} ${Math.floor(idx / 12)}</strong>
+      <select class="cal-pick cal-month" data-cal-month="${name}" aria-label="Month">${FULL_MONTHS.map((n, i) => `<option value="${String(i + 1).padStart(2, '0')}"${i + 1 === monthNo ? ' selected' : ''}>${n}</option>`).join('')}</select>
+      <select class="cal-pick cal-year" data-cal-year="${name}" aria-label="Year">${years.map(y => `<option value="${y}"${y === year ? ' selected' : ''}>${y}</option>`).join('')}</select>
       <button type="button" class="cal-arrow" data-cal-move="1" aria-label="Next Month">›</button></div>
     <div class="cal-grid">${WEEK.map(([, l]) => `<span class="dow">${l}</span>`).join('')}${cells.join('')}</div></div>`;
 }

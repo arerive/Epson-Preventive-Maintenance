@@ -131,8 +131,10 @@ td select { padding: 7px; min-width: 130px; }
 .date-chips { margin: 0; }
 /* Date picker: a plain month grid with big day buttons reads better than the browser's tiny calendar. */
 .cal { border: 1px solid var(--line); border-radius: 11px; padding: 10px 11px; background: #fff; }
-.cal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
-.cal-head strong { font-size: 14px; }
+.cal-head { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; }
+/* Month and year are dropdowns, so any date is two taps away instead of a row of arrow taps. */
+.cal-pick { width: auto; padding: 7px 9px; font: 650 13px/1.3 "Segoe UI", Arial, sans-serif; color: var(--ink); background: #fff; border: 1px solid #cdd9e0; border-radius: 8px; }
+.cal-month { flex: 1 1 auto; min-width: 0; } .cal-year { flex: 0 0 auto; }
 .cal-arrow { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #cdd9e0; border-radius: 9px; background: #fff; color: var(--blue); font-size: 18px; line-height: 1; cursor: pointer; }
 .cal-arrow:hover { background: var(--tint); }
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
