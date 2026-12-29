@@ -277,7 +277,9 @@ async function lockFile(f) {
 const PAGES = { dashboard: 'Dashboard', record: 'Record Visit', machines: 'Machines', settings: 'Settings' };
 const isAdmin = () => !!team, can = p => isAdmin() || p === 'settings' || me.pages.includes(p), adminOnly = html => isAdmin() ? html : '';   // Settings stays open to every signed-in user; technicians only see the sync card there
 /* Machines are view only for a plain technician. A super admin, or a technician marked "can edit machines", may change them. */
-const canEditMachines = () => isAdmin() || !!(me && me.machineEdit), machineOnly = html => canEditMachines() ? html : '';
+const ROLES = { tech: 'Technician', subadmin: 'Sub Admin', admin: 'Super Admin' };
+const isSubAdmin = () => !!me && me.role === 'subadmin';
+const canEditMachines = () => isAdmin() || isSubAdmin() || !!(me && me.machineEdit), machineOnly = html => canEditMachines() ? html : '';
 /* User changes that are not on GitHub yet are kept on this device, locked with the admin key. */
 const TEAM_KEY = 'arifpm-team', teamPending = () => team.changed !== master.team.changed;
 async function loadTeam() {
@@ -297,21 +299,22 @@ function limitLinks() {
 function usersCard() {
   return `<section class="card" id="users"><div class="card-head"><h2>Users And Page Access</h2><button class="button" data-act="addUser">Add User</button></div>
     <p class="muted">Each User Has Their Own Password. It Decides Which Pages They Can Open.</p>${teamPending() ? '<p class="after"><span class="pill warn">Not On GitHub Yet</span> <span class="small muted">These Changes Start Working After You Save To GitHub Below.</span></p>' : ''}
-    ${team.users.map(u => `<div class="record"><span><strong>${e(u.name)}${u.id === me.id ? ' (You)' : ''}</strong><small>${u.role === 'admin' ? 'Super Admin · All Pages' : `Technician · ${Object.keys(PAGES).filter(p => u.pages.includes(p)).map(p => PAGES[p]).join(', ')}${u.machineEdit ? ' · Can Edit Machines' : ''}`}</small></span><span class="actions"><button class="button secondary" data-act="editUser" data-k="${e(u.id)}" aria-label="Edit ${e(u.name)}">Edit</button>${u.id === me.id ? '' : `<button class="button danger" data-act="dropUser" data-k="${e(u.id)}" aria-label="Remove ${e(u.name)}">Remove</button>`}</span></div>`).join('')}</section>`;
+    ${team.users.map(u => `<div class="record"><span><strong>${e(u.name)}${u.id === me.id ? ' (You)' : ''}</strong><small>${u.role === 'admin' ? 'Super Admin · All Pages' : `${ROLES[u.role] || 'Technician'} · ${Object.keys(PAGES).filter(p => u.pages.includes(p)).map(p => PAGES[p]).join(', ')}${u.role === 'subadmin' ? ' · Can Edit Machines' : u.machineEdit ? ' · Can Edit Machines' : ''}`}</small></span><span class="actions"><button class="button secondary" data-act="editUser" data-k="${e(u.id)}" aria-label="Edit ${e(u.name)}">Edit</button>${u.id === me.id ? '' : `<button class="button danger" data-act="dropUser" data-k="${e(u.id)}" aria-label="Remove ${e(u.name)}">Remove</button>`}</span></div>`).join('')}</section>`;
 }
 async function userDialog(id) {
   const old = team.users.find(u => u.id === id), u = old || { name: '', role: 'tech', pages: ['dashboard', 'record', 'machines'] }, self = old && id === me.id;
   const v = await ask(old ? `Edit ${u.name}` : 'Add User', `<div class="fields">${field('Name *', 'name', u.name, 'autocomplete="off"')}
-    <div class="field"><label for="f_role">Access</label><select id="f_role" name="role"${self ? ' disabled' : ''}>${options([['tech', 'Technician'], ['admin', 'Super Admin']], u.role)}</select>${self ? '<div class="help">You Cannot Change Your Own Access.</div>' : ''}</div>
+    <div class="field"><label for="f_role">Access</label><select id="f_role" name="role"${self ? ' disabled' : ''}>${options([['tech', 'Technician'], ['subadmin', 'Sub Admin'], ['admin', 'Super Admin']], u.role)}</select>${self ? '<div class="help">You Cannot Change Your Own Access.</div>' : ''}</div>
     <fieldset class="full" id="pagebox"${u.role === 'admin' ? ' hidden' : ''}><legend>Pages This Technician Can Open</legend>${Object.entries(PAGES).map(([k, l]) => `<label class="show"><input type="checkbox" name="p_${k}"${u.pages.includes(k) ? ' checked' : ''}> ${l}${k === 'settings' ? ' (sync and token only)' : ''}</label>`).join('')}</fieldset>
-    <div class="field full" id="editbox"${u.role === 'admin' ? ' hidden' : ''}><label class="show"><input type="checkbox" name="machineEdit"${u.machineEdit ? ' checked' : ''}> Can Edit Machines</label><div class="help">View Only Unless This Is Ticked. Ticked Lets This Technician Add, Edit And Remove Machines, Consumables And Replacement History.</div></div>
+    <div class="field full" id="editbox"${u.role === 'tech' ? '' : ' hidden'}><label class="show"><input type="checkbox" name="machineEdit"${u.machineEdit ? ' checked' : ''}> Can Edit Machines</label><div class="help">View Only Unless This Is Ticked. Ticked Lets This Technician Add, Edit And Remove Machines, Consumables And Replacement History.</div></div>
     <div class="field full"><label for="f_newpw">${old ? 'New Password' : 'Password *'}</label><div class="withbtn"><input id="f_newpw" name="newpw" value="${old ? '' : window.LOCK.newPassword()}" autocomplete="off" autocapitalize="off" spellcheck="false"${old ? ' placeholder="Leave Empty To Keep The Current One"' : ''}><button type="button" class="button secondary" data-act="newPw">Create Password</button></div><div class="help">At Least 12 Characters. A Created Password Is The Safest Choice, Because The Locked File Is Public.</div></div></div>`, old ? 'Save user' : 'Add User', {
     check: async x => {
       const pw = x.newpw.trim(), role = x.role || u.role;
       if (!x.name.trim()) return 'Enter A Name.';
       if (team.users.some(y => y.id !== id && y.name.toLowerCase() === x.name.trim().toLowerCase())) return 'Another User Already Has This Name.';
-      if (role === 'tech' && !Object.keys(PAGES).some(p => x['p_' + p])) return 'Choose At Least One Page.';
+      if (role !== 'admin' && !Object.keys(PAGES).some(p => x['p_' + p])) return 'Choose At Least One Page.';
       if (role === 'tech' && x.machineEdit && !x['p_machines']) return 'Tick The Machines Page For A User Who Can Edit Machines.';
+      if (role === 'subadmin' && !x['p_machines']) return 'Tick The Machines Page For A Sub Admin, Who Edits Machines.';
       if ((!old || pw) && pw.length < 12) return 'Use At Least 12 Characters For The Password.';
       if (pw) { const o = await window.LOCK.owner(team, pw); if (o && o.id !== id) return 'Another User Already Has This Password. Create A Different One.'; }
       return '';
@@ -984,7 +987,7 @@ document.addEventListener('input', ev => {
   }
   const info = $('#dinfo'); if (info && ev.target.name === 'date') { const d = ev.target.value, js = data.jobs.filter(j => j.date === d && j.status === 'open'); info.textContent = d ? `${P.fmtDay(d)}${P.dayOff(d, '', data.settings.daysOff) ? ' is ' + P.dayOff(d, '', data.settings.daysOff) : ''}. ${js.length ? plural(js.length, 'Machine') + ' Already Planned That Day.' : 'Nothing Else Planned.'}` : ''; }
 });
-document.addEventListener('change', ev => { if (ev.target.name === 'role') { $('#pagebox').hidden = ev.target.value === 'admin'; $('#editbox').hidden = ev.target.value === 'admin'; } if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.id === 'assetmodel') { assetModel = ev.target.value; refreshAssetOptions(); } if (ev.target.id === 'f_pco') refreshPrinterOptions(); if (ev.target.id === 'f_pprinter') { const b = $('#editPrinterBtn'); if (b) { b.dataset.k = ev.target.value; b.disabled = !ev.target.value; } } });
+document.addEventListener('change', ev => { if (ev.target.name === 'role') { $('#pagebox').hidden = ev.target.value === 'admin'; $('#editbox').hidden = ev.target.value !== 'tech'; } if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.id === 'assetmodel') { assetModel = ev.target.value; refreshAssetOptions(); } if (ev.target.id === 'f_pco') refreshPrinterOptions(); if (ev.target.id === 'f_pprinter') { const b = $('#editPrinterBtn'); if (b) { b.dataset.k = ev.target.value; b.disabled = !ev.target.value; } } });
 
 // ---------- Router ----------
 const go = h => { if (location.hash === h) render(); else location.hash = h; };
