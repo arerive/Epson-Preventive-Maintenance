@@ -93,8 +93,8 @@ const consumableRows = (m, inkRecords) => CONSUMABLE_ITEMS.map(({ key, label }) 
    values remain as tombstones so a sync cannot accidentally bring them back. */
 const normaliseInkRecord = r => {
   if (!r || !r.id || !r.machineId || !CONSUMABLE_ITEMS.some(x => x.key === r.item)) return null;
-  const rawDate = r.date && r.date.d ? r.date.d : r.date;
-  return { ...r, id: String(r.id), machineId: String(r.machineId), date: String(rawDate || ''), quantity: consumableQuantity(r.quantity), savedAt: String(r.savedAt || ''), deleted: !!r.deleted };
+  const { standardCap, ...record } = r, rawDate = r.date && r.date.d ? r.date.d : r.date;
+  return { ...record, id: String(r.id), machineId: String(r.machineId), date: String(rawDate || ''), quantity: consumableQuantity(r.quantity), savedAt: String(r.savedAt || ''), deleted: !!r.deleted, ...(standardCap === true && INK_COLOURS.includes(r.item) ? { standardCap: true } : {}) };
 };
 const normaliseInkRecords = records => {
   const out = [], ids = new Set();
@@ -171,7 +171,7 @@ function addInkRecord(data, machine, key, values = {}) {
   machine = stored;
   if (!CONSUMABLE_ITEMS.some(x => x.key === key)) throw new Error('Unknown consumable.');
   ensureInkRecordsForMachine(data, machine);
-  const record = normaliseInkRecord({ id: values.id || newInkRecordId(), machineId: machine.id, item: key, date: values.date, quantity: values.quantity, savedAt: values.savedAt || new Date().toISOString(), deleted: false });
+  const record = normaliseInkRecord({ id: values.id || newInkRecordId(), machineId: machine.id, item: key, date: values.date, quantity: values.quantity, savedAt: values.savedAt || new Date().toISOString(), deleted: false, ...(values.standardCap ? { standardCap: true } : {}) });
   if (!record) throw new Error('Invalid ink record.');
   if (data.inkRecords.some(x => x.id === record.id)) throw new Error('Ink record ID already exists.');
   data.inkRecords.push(record);
@@ -629,7 +629,7 @@ const recordValue = (v, k) => k === 'consumables'
   ? JSON.stringify(consumableRows({ consumables: v }).map(x => [x.date, x.quantity, x.history.map(r => [r.date, r.quantity])]))
   : String(v || '');
 const sameRecord = (a, b) => DB_FIELDS.every(k => recordValue(a[k], k) === recordValue(b[k], k));
-const inkSignature = (records, machineId) => JSON.stringify(normaliseInkRecords(records).filter(r => r.machineId === machineId).map(r => [r.id, r.item, r.date, r.quantity, r.deleted, r.savedAt || '']).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+const inkSignature = (records, machineId) => JSON.stringify(normaliseInkRecords(records).filter(r => r.machineId === machineId).map(r => [r.id, r.item, r.date, r.quantity, r.deleted, !!r.standardCap, r.savedAt || '']).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
 /* data.pending lists records added ('new') or changed ('edit') here that the shared database does not have yet. */
 function checkPending(data, content) {
   data.machines.forEach(m => ensureInkRecordsForMachine(data, m));

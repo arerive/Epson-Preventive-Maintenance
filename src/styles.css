@@ -129,6 +129,11 @@ dialog.consumable-dialog { max-height: none; overflow-y: visible; }
 .consumable-option { display: grid; grid-template-columns: minmax(0, 1fr) 82px; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .consumable-option .show { margin-top: 0; min-width: 0; }
 .consumable-option input[type="number"] { padding: 8px; }
+.consumable-scroll { height: 320px; max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; }
+.consumable-scroll thead th { position: sticky; top: 0; z-index: 1; }
+.standard-cap-option { margin-top: 10px; font-size: 12px; }
+.standard-cap-option input { width: 16px; height: 16px; }
+.consumable-options-other { margin-top: 10px; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 11px 17px; border-radius: 8px; max-width: calc(100vw - 32px); visibility: hidden; z-index: 9; }
 #toast.on { visibility: visible; }
 .signbox { border: 1.5px dashed #9aabb6; border-radius: 8px; background: #fff; overflow: hidden; }

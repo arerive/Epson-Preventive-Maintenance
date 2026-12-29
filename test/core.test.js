@@ -100,6 +100,20 @@ test('linked ink records allow multiple dates per machine and survive shared syn
   assert.equal(P.consumableRows(fresh.machines[0], fresh.inkRecords).find(x => x.key === 'black').history.length, 3);
   assert.throws(() => P.addInkRecord(fresh, { id: 'UNKNOWN' }, 'black', { date: '2026-01-01', quantity: 1 }), /Unknown machine primary ID/);
 });
+test('standard cap ink spec survives normalization, pending checks and shared sync', () => {
+  const d = make(), m = d.machines[0], id = m.id, before = JSON.parse(JSON.stringify(P.shared(d)));
+  d.pending[id] = 'edit';
+  P.addInkRecord(d, m, 'black', { id: 'cap-black', date: '2026-05-01', quantity: '2', standardCap: true });
+  P.addInkRecord(d, m, 'cyan', { id: 'plain-cyan', date: '2026-05-01', quantity: '1' });
+  P.addInkRecord(d, m, 'maintenanceBox', { id: 'box-no-cap', date: '2026-05-01', quantity: '1', standardCap: true });
+  P.checkPending(d, before); assert.equal(d.pending[id], 'edit');
+  const content = JSON.parse(JSON.stringify(P.shared(d)));
+  P.checkPending(d, content); assert.deepEqual(d.pending, {});
+  const fresh = P.emptyData(); P.useShared(fresh, content, NOW);
+  assert.equal(fresh.inkRecords.find(x => x.id === 'cap-black').standardCap, true);
+  assert.equal(fresh.inkRecords.find(x => x.id === 'plain-cyan').standardCap, undefined);
+  assert.equal(fresh.inkRecords.find(x => x.id === 'box-no-cap').standardCap, undefined, 'maintenance box never gets ink spec metadata');
+});
 test('linked ink records preserve corrections, cleared values and legacy history', () => {
   const d = make(), m = d.machines[0];
   P.addInkRecord(d, m, 'black', { id: 'correct-1', date: '2026-01-10', quantity: '2' });
