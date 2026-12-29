@@ -325,6 +325,24 @@ test('each user opens the locked database with their own password and gets the s
   const b = P.emptyData(); P.useShared(b, tech.content, NOW);
   assert.deepEqual(b.jobs, P.plan({ ...P.emptyData(), machines: a.machines, settings: a.settings }, NOW).jobs);
 });
+test('a technician can be allowed to edit machines without becoming a super admin', async () => {
+  const t = LOCK.newTeam(); t.changed = 'a';
+  t.users.push(await LOCK.setPassword(t, { id: 'boss', name: 'Boss', role: 'admin', pages: [] }, 'boss-long-password'));
+  t.users.push(await LOCK.setPassword(t, { id: 'techs', name: 'All technicians', role: 'tech', pages: ['machines'] }, 'techs-long-password'));
+  t.users.push(await LOCK.setPassword(t, { id: 'yoke', name: 'Yoke Keen', role: 'tech', pages: ['dashboard', 'record', 'machines'], machineEdit: true }, 'yoke-long-password'));
+  const box = copy(await LOCK.seal(P.shared(make()), t));
+  const yoke = await LOCK.open(box, 'yoke-long-password'), plain = await LOCK.open(box, 'techs-long-password');
+  assert.deepEqual([yoke.me.name, yoke.me.role, yoke.me.machineEdit], ['Yoke Keen', 'tech', true]);
+  assert.equal(plain.me.machineEdit, undefined);
+  assert.equal(yoke.team, undefined);   // still not a super admin: no user editing, no saving
+  // A plain technician stays view only and the flag does not leak into their entry.
+  assert.equal(plain.content.team.users.find(u => u.id === 'yoke').machineEdit, true);
+  assert.equal(plain.content.team.users.find(u => u.id === 'techs').machineEdit, undefined);
+  // Removing the flag takes the power away again on the next save.
+  const second = await LOCK.seal(yoke.content, t.users.length ? { ...t, users: t.users.map(u => u.id === 'yoke' ? { ...u, machineEdit: false } : u) } : t);
+  assert.equal((await LOCK.open(copy(second), 'yoke-long-password')).me.machineEdit, undefined);
+});
+
 test('the locked shared database carries linked ink records', async () => {
   const d = make(), m = d.machines[0];
   P.addInkRecord(d, m, 'black', { id: 'locked-ink', date: '2026-05-01', quantity: '2' });

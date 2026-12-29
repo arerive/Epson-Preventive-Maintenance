@@ -264,7 +264,7 @@ async function lockFile(f) {
     try {
       await ghPublishFile(DB_FILE, text, 'Update PM database', token);
       data.dbSaved = sealed.saved;
-      master = { ...content, team: { changed: team.changed, users: team.users.map(({ id, name, role, pages }) => ({ id, name, role, pages })) } };
+      master = { ...content, team: { changed: team.changed, users: team.users.map(({ id, name, role, pages, machineEdit }) => ({ id, name, role, pages, machineEdit })) } };
       P.checkPending(data, master); rememberSynced(P.visitJobs(data), data.tombstones || []); save();
       b.disabled = false; render(); return toast('Database Saved To GitHub Directly. Devices Will Sync');
     } catch (err) { toast('Direct Save Failed (' + err.message + '). Downloading The File Instead'); }
@@ -276,6 +276,8 @@ async function lockFile(f) {
 // ---------- Users And Page Access ----------
 const PAGES = { dashboard: 'Dashboard', record: 'Record Visit', machines: 'Machines', settings: 'Settings' };
 const isAdmin = () => !!team, can = p => isAdmin() || p === 'settings' || me.pages.includes(p), adminOnly = html => isAdmin() ? html : '';   // Settings stays open to every signed-in user; technicians only see the sync card there
+/* Machines are view only for a plain technician. A super admin, or a technician marked "can edit machines", may change them. */
+const canEditMachines = () => isAdmin() || !!(me && me.machineEdit), machineOnly = html => canEditMachines() ? html : '';
 /* User changes that are not on GitHub yet are kept on this device, locked with the admin key. */
 const TEAM_KEY = 'arifpm-team', teamPending = () => team.changed !== master.team.changed;
 async function loadTeam() {
@@ -295,25 +297,27 @@ function limitLinks() {
 function usersCard() {
   return `<section class="card" id="users"><div class="card-head"><h2>Users And Page Access</h2><button class="button" data-act="addUser">Add User</button></div>
     <p class="muted">Each User Has Their Own Password. It Decides Which Pages They Can Open.</p>${teamPending() ? '<p class="after"><span class="pill warn">Not On GitHub Yet</span> <span class="small muted">These Changes Start Working After You Save To GitHub Below.</span></p>' : ''}
-    ${team.users.map(u => `<div class="record"><span><strong>${e(u.name)}${u.id === me.id ? ' (You)' : ''}</strong><small>${u.role === 'admin' ? 'Super Admin · All Pages' : `Technician · ${Object.keys(PAGES).filter(p => u.pages.includes(p)).map(p => PAGES[p]).join(', ')}`}</small></span><span class="actions"><button class="button secondary" data-act="editUser" data-k="${e(u.id)}" aria-label="Edit ${e(u.name)}">Edit</button>${u.id === me.id ? '' : `<button class="button danger" data-act="dropUser" data-k="${e(u.id)}" aria-label="Remove ${e(u.name)}">Remove</button>`}</span></div>`).join('')}</section>`;
+    ${team.users.map(u => `<div class="record"><span><strong>${e(u.name)}${u.id === me.id ? ' (You)' : ''}</strong><small>${u.role === 'admin' ? 'Super Admin · All Pages' : `Technician · ${Object.keys(PAGES).filter(p => u.pages.includes(p)).map(p => PAGES[p]).join(', ')}${u.machineEdit ? ' · Can Edit Machines' : ''}`}</small></span><span class="actions"><button class="button secondary" data-act="editUser" data-k="${e(u.id)}" aria-label="Edit ${e(u.name)}">Edit</button>${u.id === me.id ? '' : `<button class="button danger" data-act="dropUser" data-k="${e(u.id)}" aria-label="Remove ${e(u.name)}">Remove</button>`}</span></div>`).join('')}</section>`;
 }
 async function userDialog(id) {
   const old = team.users.find(u => u.id === id), u = old || { name: '', role: 'tech', pages: ['dashboard', 'record', 'machines'] }, self = old && id === me.id;
   const v = await ask(old ? `Edit ${u.name}` : 'Add User', `<div class="fields">${field('Name *', 'name', u.name, 'autocomplete="off"')}
     <div class="field"><label for="f_role">Access</label><select id="f_role" name="role"${self ? ' disabled' : ''}>${options([['tech', 'Technician'], ['admin', 'Super Admin']], u.role)}</select>${self ? '<div class="help">You Cannot Change Your Own Access.</div>' : ''}</div>
-    <fieldset class="full" id="pagebox"${u.role === 'admin' ? ' hidden' : ''}><legend>Pages This Technician Can Open</legend>${Object.entries(PAGES).map(([k, l]) => `<label class="show"><input type="checkbox" name="p_${k}"${u.pages.includes(k) ? ' checked' : ''}> ${l}${k === 'settings' ? ' (sync and token only)' : k === 'machines' ? ' (view only)' : ''}</label>`).join('')}</fieldset>
+    <fieldset class="full" id="pagebox"${u.role === 'admin' ? ' hidden' : ''}><legend>Pages This Technician Can Open</legend>${Object.entries(PAGES).map(([k, l]) => `<label class="show"><input type="checkbox" name="p_${k}"${u.pages.includes(k) ? ' checked' : ''}> ${l}${k === 'settings' ? ' (sync and token only)' : ''}</label>`).join('')}</fieldset>
+    <div class="field full" id="editbox"${u.role === 'admin' ? ' hidden' : ''}><label class="show"><input type="checkbox" name="machineEdit"${u.machineEdit ? ' checked' : ''}> Can Edit Machines</label><div class="help">View Only Unless This Is Ticked. Ticked Lets This Technician Add, Edit And Remove Machines, Consumables And Replacement History.</div></div>
     <div class="field full"><label for="f_newpw">${old ? 'New Password' : 'Password *'}</label><div class="withbtn"><input id="f_newpw" name="newpw" value="${old ? '' : window.LOCK.newPassword()}" autocomplete="off" autocapitalize="off" spellcheck="false"${old ? ' placeholder="Leave Empty To Keep The Current One"' : ''}><button type="button" class="button secondary" data-act="newPw">Create Password</button></div><div class="help">At Least 12 Characters. A Created Password Is The Safest Choice, Because The Locked File Is Public.</div></div></div>`, old ? 'Save user' : 'Add User', {
     check: async x => {
       const pw = x.newpw.trim(), role = x.role || u.role;
       if (!x.name.trim()) return 'Enter A Name.';
       if (team.users.some(y => y.id !== id && y.name.toLowerCase() === x.name.trim().toLowerCase())) return 'Another User Already Has This Name.';
       if (role === 'tech' && !Object.keys(PAGES).some(p => x['p_' + p])) return 'Choose At Least One Page.';
+      if (role === 'tech' && x.machineEdit && !x['p_machines']) return 'Tick The Machines Page For A User Who Can Edit Machines.';
       if ((!old || pw) && pw.length < 12) return 'Use At Least 12 Characters For The Password.';
       if (pw) { const o = await window.LOCK.owner(team, pw); if (o && o.id !== id) return 'Another User Already Has This Password. Create A Different One.'; }
       return '';
     } });
   if (!v) return;
-  const pw = v.newpw.trim(), role = v.role || u.role, out = { ...u, id: id || crypto.randomUUID().slice(0, 8), name: v.name.trim(), role, pages: role === 'admin' ? [] : Object.keys(PAGES).filter(p => v['p_' + p]) };
+  const pw = v.newpw.trim(), role = v.role || u.role, out = { ...u, id: id || crypto.randomUUID().slice(0, 8), name: v.name.trim(), role, pages: role === 'admin' ? [] : Object.keys(PAGES).filter(p => v['p_' + p]), machineEdit: role === 'tech' && !!v.machineEdit };
   if (pw) await window.LOCK.setPassword(team, out, pw);
   await saveTeam(old ? team.users.map(x => x.id === id ? out : x) : [...team.users, out]); render();
   if (!pw) return toast('User Saved');
@@ -519,7 +523,7 @@ function machines(arg) {
   if (TESTS[arg]) wf = arg;
   const n = pool('all').length;
   hero('Machines', 'Warranty And Contacts For Every Asset.');
-  return `<div class="bar"><div><strong>${plural(n, 'Asset')} Loaded</strong><small>Stored In This Browser. Nothing Is Uploaded.</small></div><div class="bar-actions">${adminOnly('<button class="button secondary" data-act="addMachine">Add New Record</button>')}<button class="button secondary" data-act="excel">Export To Excel</button></div></div>
+  return `<div class="bar"><div><strong>${plural(n, 'Asset')} Loaded</strong><small>${isAdmin() ? 'Stored In This Browser. Nothing Is Uploaded.' : canEditMachines() ? 'Stored In This Browser. Your Machine Changes Stay On This Device Until A Super Admin Saves To GitHub.' : 'Stored In This Browser. Nothing Is Uploaded.'}</small></div><div class="bar-actions">${machineOnly('<button class="button secondary" data-act="addMachine">Add New Record</button>')}<button class="button secondary" data-act="excel">Export To Excel</button></div></div>
   <section class="card"><div class="field"><label for="q">Find Asset By Customer, Location, Model Or Serial Number</label><input id="q" type="search" value="${e(q)}" data-in="q"></div>
   <div class="chips">${Object.keys(TESTS).map(k => { const c = pool(k).length; return c || k === 'all' || k === wf ? `<button data-act="wf" data-k="${k}" aria-pressed="${wf === k}">${TESTS[k][0]} (${c})</button>` : ''; }).join('')}</div>
   <div id="mlist">${machineTable()}</div></section>`;
@@ -535,7 +539,7 @@ function consumableActions(m, item, record) {
   if (!record) return '';
   const date = record.date && record.date.d ? record.date.d : record.date;
   const label = `${item.label}${date ? ' ' + P.fmtDate(date) : ''}`;
-  return adminOnly(`<div class="actions consumable-actions">
+  return machineOnly(`<div class="actions consumable-actions">
     <button type="button" class="icon-button" data-act="editConsumable" data-k="${e(m.id)}" data-record="${e(record.id)}" aria-label="Edit ${e(label)}" title="Edit"><span class="edit-pencil" aria-hidden="true">✎</span></button>
     <button type="button" class="icon-button delete" data-act="deleteConsumable" data-k="${e(m.id)}" data-record="${e(record.id)}" aria-label="Delete ${e(label)}" title="Delete"><span aria-hidden="true">🗑</span></button>
   </div>`);
@@ -562,7 +566,7 @@ function consumableCard(m, inkRecords) {
     });
   }).join('');
   const previousBody = body || '<tr><td colspan="5" class="muted">No previous records. Current values are shown in the Current Consumable card.</td></tr>';
-  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll consumable-scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th><th>Actions</th></tr></thead><tbody>${previousBody}</tbody></table></div><p class="help after">Previous records only. Use the edit or delete icon on a previous row. Add Replacement moves the current value here when a new replacement is added.</p></section>`;
+  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${machineOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll consumable-scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th><th>Actions</th></tr></thead><tbody>${previousBody}</tbody></table></div><p class="help after">Previous records only. Use the edit or delete icon on a previous row. Add Replacement moves the current value here when a new replacement is added.</p></section>`;
 }
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
@@ -571,7 +575,7 @@ function machineView(id) {
   const read = done.filter(j => j.report.pages); let avg = ''; if (read.length > 1) { const a = read[0], b = read.at(-1), d = P.daysBetween(a.doneOn, b.doneOn); if (d > 0) avg = num(Math.round((b.report.pages - a.report.pages) / d * 30.4)); }
   const miss = P.missingInfo(m);
   hero(`${m.customer}, ${m.location}`, `${back('#/machines', 'Machines')} · ${e(m.model)} · ${e(m.serial)}`);
-  return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details Complete'}</strong></div><div class="bar-actions">${m.retired ? adminOnly(`<button class="button secondary" data-act="unretire" data-k="${id}">Return To Schedule</button>`) : `<a class="button" href="#/record/${id}">Record Visit</a>`}${adminOnly(`<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}`)}</div></div>
+  return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details Complete'}</strong></div><div class="bar-actions">${m.retired ? machineOnly(`<button class="button secondary" data-act="unretire" data-k="${id}">Return To Schedule</button>`) : `<a class="button" href="#/record/${id}">Record Visit</a>`}${machineOnly(`<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}`)}</div></div>
   <section class="card"><h2 class="section-title">Asset Details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Sales Person', e(m.salesPerson)], ['Contact', e(m.contact)], ['Warranty Start', P.fmtDate(m.start)], ['Warranty Expiry', `${P.fmtDate(m.expiry) || 'No Date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty Page Limit', num(m.pageLimit)], read.length && ['Last Page Counter', num(read.at(-1).report.pages)], avg && ['Average Pages A Month', avg]], 'three')}</section>
   ${currentConsumableCard(m, data.inkRecords)}
   ${consumableCard(m, data.inkRecords)}`;
@@ -956,13 +960,16 @@ const act = {
   async retire(k) { if (!await ask('Remove From Schedule?', '<p>Future PM Dates Are Deleted. Past Reports Are Kept, And You Can Return The Machine Later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; touch(k); data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed From Schedule'); },
   unretire(k) { mach(k).retired = false; touch(k); P.plan(data, now, { keepOpen: true }); save(); render(); toast('Returned To Schedule'); },
 };
-const ADMIN_ACTS = ['import', 'importVisits', 'addMachine', 'editMachine', 'addConsumable', 'editConsumable', 'deleteConsumable', 'retire', 'unretire', 'dropNew', 'addUser', 'editUser', 'dropUser', 'newPw', 'logo', 'clearLogo'];
+const ADMIN_ACTS = ['import', 'importVisits', 'addUser', 'editUser', 'dropUser', 'newPw', 'logo', 'clearLogo'];
+// Machine record actions: for a super admin and for a technician marked "can edit machines", never for a plain technician.
+const MACHINE_ACTS = ['addMachine', 'editMachine', 'addConsumable', 'editConsumable', 'deleteConsumable', 'retire', 'unretire', 'dropNew'];
+const mayAct = a => MACHINE_ACTS.includes(a) ? canEditMachines() : isAdmin() || !ADMIN_ACTS.includes(a);
 // Embedded file viewers resolve "#/..." against the parent page and go blank, so set the hash directly.
 document.addEventListener('click', ev => {
   const a = ev.target.closest('a[href^="#/"]');
   if (a && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) { ev.preventDefault(); location.hash = a.getAttribute('href'); }
 });
-document.addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b && (isAdmin() || !ADMIN_ACTS.includes(b.dataset.act)) && (b.dataset.act !== 'excel' || can('machines'))) { ev.preventDefault(); act[b.dataset.act](b.dataset.k, b.dataset.record); } });
+document.addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b && mayAct(b.dataset.act) && (b.dataset.act !== 'excel' || can('machines'))) { ev.preventDefault(); act[b.dataset.act](b.dataset.k, b.dataset.record); } });
 document.addEventListener('submit', ev => {
   const f = ev.target; if (f.method === 'dialog') return; ev.preventDefault();
   if (f.id === 'unlock') unlock(f); if (f.id === 'lock') lockFile(f); if (f.id === 'ghtoken') saveToken(f);
@@ -977,7 +984,7 @@ document.addEventListener('input', ev => {
   }
   const info = $('#dinfo'); if (info && ev.target.name === 'date') { const d = ev.target.value, js = data.jobs.filter(j => j.date === d && j.status === 'open'); info.textContent = d ? `${P.fmtDay(d)}${P.dayOff(d, '', data.settings.daysOff) ? ' is ' + P.dayOff(d, '', data.settings.daysOff) : ''}. ${js.length ? plural(js.length, 'Machine') + ' Already Planned That Day.' : 'Nothing Else Planned.'}` : ''; }
 });
-document.addEventListener('change', ev => { if (ev.target.name === 'role') $('#pagebox').hidden = ev.target.value === 'admin'; if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.id === 'assetmodel') { assetModel = ev.target.value; refreshAssetOptions(); } if (ev.target.id === 'f_pco') refreshPrinterOptions(); if (ev.target.id === 'f_pprinter') { const b = $('#editPrinterBtn'); if (b) { b.dataset.k = ev.target.value; b.disabled = !ev.target.value; } } });
+document.addEventListener('change', ev => { if (ev.target.name === 'role') { $('#pagebox').hidden = ev.target.value === 'admin'; $('#editbox').hidden = ev.target.value === 'admin'; } if (ev.target.id === 'asset') pickAsset(ev.target.value); if (ev.target.id === 'assetmodel') { assetModel = ev.target.value; refreshAssetOptions(); } if (ev.target.id === 'f_pco') refreshPrinterOptions(); if (ev.target.id === 'f_pprinter') { const b = $('#editPrinterBtn'); if (b) { b.dataset.k = ev.target.value; b.disabled = !ev.target.value; } } });
 
 // ---------- Router ----------
 const go = h => { if (location.hash === h) render(); else location.hash = h; };
