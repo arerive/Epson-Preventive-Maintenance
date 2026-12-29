@@ -70,7 +70,11 @@ To update it, either:
 
 ## Publishing
 
-GitHub Pages serves this branch. When a file in `src/` changes, raise the `?v=` numbers in `index.html` so browsers load the new version.
+GitHub Pages serves this repository at https://arerive.github.io/EpsonPM/. `.github/workflows/deploy-pages.yml` publishes the repository root on every push to `main` (including a **Save to GitHub** from the app).
+
+If the address shows **404**, Pages has been switched off for this repository. Turn it back on once: repository **Settings → Pages → Build and deployment → Source: GitHub Actions**, then run **Actions → Deploy site to Pages → Run workflow**. Only the repository owner can change that setting; a GitHub app token cannot.
+
+When a file in `src/` changes, raise the `?v=` numbers in `index.html` so browsers load the new version.
 
 ## Files
 

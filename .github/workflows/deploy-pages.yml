@@ -1,7 +1,8 @@
 name: Deploy site to Pages
 
 # Publishes the repository root as the GitHub Pages site.
-# Runs on every push to main so "Save to GitHub" from the app goes live by itself.
+# Runs on every push to main, so the app's "Save to GitHub" goes live by itself.
+# One-time setup: Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
 on:
   push:
     branches: [main, arena/dd8a1185-epsonpm]
@@ -31,10 +32,15 @@ jobs:
         with:
           enablement: true
 
+      - name: Stage the site without git metadata
+        run: |
+          mkdir -p _site
+          rsync -a --exclude '.git' --exclude '.github' --exclude '_site' ./ _site/
+
       - name: Upload the site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
 
       - name: Deploy
         id: deployment
