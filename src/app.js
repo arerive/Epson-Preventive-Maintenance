@@ -540,17 +540,29 @@ function consumableActions(m, item, record) {
     <button type="button" class="icon-button delete" data-act="deleteConsumable" data-k="${e(m.id)}" data-record="${e(record.id)}" aria-label="Delete ${e(label)}" title="Delete"><span aria-hidden="true">🗑</span></button>
   </div>`);
 }
+function currentConsumableCard(m, inkRecords) {
+  const rows = P.consumableRows(m, inkRecords, true);
+  const body = rows.map(x => {
+    const hasCurrent = !!(x.date || (x.quantity !== '' && x.quantity != null));
+    const latest = hasCurrent && x.history.length ? x.history[x.history.length - 1] : null;
+    const record = latest && latest.record, cap = record && record.standardCap && P.INK_COLOURS.includes(x.key) ? '<span class="pill cap-pill">Standard Cap</span>' : '';
+    return `<tr><td>${e(x.label)}${cap}</td><td data-l="Date">${consumableValue(x.date, true)}</td><td data-l="Quantity">${consumableValue(x.quantity)}</td><td data-l="Record">${hasCurrent ? '<span class="pill ok">Current</span>' : '<span class="muted">Not Set</span>'}</td><td data-l="Actions">${consumableActions(m, x, record)}</td></tr>`;
+  }).join('');
+  return `<section class="card current-consumable-card"><div class="card-head"><h2 class="section-title">Current Consumable</h2><span class="pill ok">Current Values</span></div><div class="scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th><th>Actions</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Only the latest replacement for each consumable is shown. Add Replacement updates this card immediately.</p></section>`;
+}
 function consumableCard(m, inkRecords) {
   const rows = P.consumableRows(m, inkRecords, true);
   const body = rows.flatMap(x => {
     const history = x.history.length ? x.history : [{ date: x.date, quantity: x.quantity, record: null }];
     const hasCurrent = !!(x.date || (x.quantity !== '' && x.quantity != null));
-    return history.map((r, i) => ({ ...r, current: hasCurrent && i === history.length - 1 })).reverse().map(r => {
+    const previous = (hasCurrent ? history.slice(0, -1) : history).filter(r => r.date || (r.quantity !== '' && r.quantity != null));
+    return previous.reverse().map(r => {
       const record = r.record, cap = record && record.standardCap && P.INK_COLOURS.includes(x.key) ? '<span class="pill cap-pill">Standard Cap</span>' : '';
-      return `<tr><td>${e(x.label)}${cap}</td><td data-l="Date">${consumableValue(r.date, true)}</td><td data-l="Quantity">${consumableValue(r.quantity)}</td><td data-l="Record">${r.current ? '<span class="pill ok">Current</span>' : r.date || r.quantity !== '' && r.quantity != null ? '<span class="muted">Previous</span>' : '—'}</td><td data-l="Actions">${consumableActions(m, x, record)}</td></tr>`;
+      return `<tr><td>${e(x.label)}${cap}</td><td data-l="Date">${consumableValue(r.date, true)}</td><td data-l="Quantity">${consumableValue(r.quantity)}</td><td data-l="Record"><span class="muted">Previous</span></td><td data-l="Actions">${consumableActions(m, x, record)}</td></tr>`;
     });
   }).join('');
-  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll consumable-scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th><th>Actions</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Use the edit or delete icon on a replacement row. Add Replacement inserts linked records without deleting earlier history. Each ink has its own Standard Cap tick.</p></section>`;
+  const previousBody = body || '<tr><td colspan="5" class="muted">No previous records. Current values are shown in the Current Consumable card.</td></tr>';
+  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll consumable-scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th><th>Actions</th></tr></thead><tbody>${previousBody}</tbody></table></div><p class="help after">Previous records only. Use the edit or delete icon on a previous row. Add Replacement moves the current value here when a new replacement is added.</p></section>`;
 }
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
@@ -561,6 +573,7 @@ function machineView(id) {
   hero(`${m.customer}, ${m.location}`, `${back('#/machines', 'Machines')} · ${e(m.model)} · ${e(m.serial)}`);
   return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details Complete'}</strong></div><div class="bar-actions">${m.retired ? adminOnly(`<button class="button secondary" data-act="unretire" data-k="${id}">Return To Schedule</button>`) : `<a class="button" href="#/record/${id}">Record Visit</a>`}${adminOnly(`<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}`)}</div></div>
   <section class="card"><h2 class="section-title">Asset Details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Sales Person', e(m.salesPerson)], ['Contact', e(m.contact)], ['Warranty Start', P.fmtDate(m.start)], ['Warranty Expiry', `${P.fmtDate(m.expiry) || 'No Date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty Page Limit', num(m.pageLimit)], read.length && ['Last Page Counter', num(read.at(-1).report.pages)], avg && ['Average Pages A Month', avg]], 'three')}</section>
+  ${currentConsumableCard(m, data.inkRecords)}
   ${consumableCard(m, data.inkRecords)}`;
 }
 const cleanSerial = s => s.toUpperCase().replace(/\s/g, '');
