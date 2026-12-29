@@ -26,6 +26,15 @@ nav a:hover { color: #fff; background: #ffffff1a; }
 nav a[aria-current] { color: #fff; background: #ffffff2b; }
 nav button { font: 600 13px/1.35 "Segoe UI", Arial, sans-serif; color: #d7edf3; background: none; border: 0; cursor: pointer; padding: 7px 11px; border-radius: 8px; }
 nav button:hover { color: #fff; background: #ffffff1a; }
+/* Sign Out reads as the way out of the session, so it is red. */
+nav button[data-act="signout"] { color: #ffb3b3; }
+nav button[data-act="signout"]:hover { color: #fff; background: #ff5a5a2e; }
+/* Sync Now sits on its own row under the tabs. */
+.top-right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.top-tools { display: flex; gap: 8px; }
+.top-tools button { font: 650 12.5px/1.35 "Segoe UI", Arial, sans-serif; color: #fff; background: #ffffff26; border: 1px solid #ffffff3d; border-radius: 8px; padding: 6px 13px; cursor: pointer; white-space: nowrap; }
+.top-tools button:hover { background: #ffffff40; border-color: #ffffff5c; }
+.locked .top-tools { display: none; }
 .top :focus-visible { outline-color: #fff; }
 
 /* Layout */
@@ -155,7 +164,7 @@ dialog.consumable-dialog { max-height: none; overflow-y: visible; }
 }
 @media (max-width: 760px) {
   .consumable-options { grid-template-columns: 1fr; }
-  .top { padding-top: 22px; } nav { margin: 0 -7px; width: calc(100% + 14px); display: grid; grid-template-columns: repeat(4, auto); } nav a { text-align: center; padding-inline: 4px; } .wrap { margin-top: 14px; }
+  .top { padding-top: 22px; } nav { margin: 0 -7px; width: calc(100% + 14px); display: grid; grid-template-columns: repeat(4, auto); } nav a, nav button { text-align: center; padding-inline: 4px; } .top-right { width: 100%; align-items: stretch; } .top-tools { justify-content: flex-end; } .wrap { margin-top: 14px; }
   .halves { grid-template-columns: minmax(0, 1fr); }
   .grid { grid-template-columns: 1fr; } .side { position: static; } .card + .side { margin-top: 0; }
   .bar { align-items: flex-start; flex-direction: column; }
