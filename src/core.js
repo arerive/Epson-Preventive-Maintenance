@@ -76,10 +76,126 @@ const copyConsumables = consumables => {
   });
   return out;
 };
-const consumableRows = m => CONSUMABLE_ITEMS.map(({ key, label }) => {
+const consumableRows = (m, inkRecords) => CONSUMABLE_ITEMS.map(({ key, label }) => {
   const item = consumableItem(m.consumables, key), current = consumableRecord(item);
+  const records = Array.isArray(inkRecords) ? inkRecords.filter(r => r && r.machineId === m.id && r.item === key) : [];
+  if (records.length) {
+    const last = records[records.length - 1];
+    const latest = last && !last.deleted ? consumableRecord(last) : { date: '', quantity: '' };
+    return { key, label, ...latest, history: records.filter(r => !r.deleted && hasConsumableValue(r)).map(consumableRecord) };
+  }
+  // Before the linked collection is migrated, the machine's embedded values are the fallback.
   return { key, label, ...current, history: consumableHistory(item) };
 });
+
+/* Ink records are a separate collection inside the shared database. machineId is the
+   foreign key to machines.id (the existing serial-number primary key). Deleted current
+   values remain as tombstones so a sync cannot accidentally bring them back. */
+const normaliseInkRecord = r => {
+  if (!r || !r.id || !r.machineId || !CONSUMABLE_ITEMS.some(x => x.key === r.item)) return null;
+  const rawDate = r.date && r.date.d ? r.date.d : r.date;
+  return { ...r, id: String(r.id), machineId: String(r.machineId), date: String(rawDate || ''), quantity: consumableQuantity(r.quantity), savedAt: String(r.savedAt || ''), deleted: !!r.deleted };
+};
+const normaliseInkRecords = records => {
+  const out = [], ids = new Set();
+  (Array.isArray(records) ? records : []).forEach(r => {
+    const x = normaliseInkRecord(r);
+    if (x && !ids.has(x.id)) { out.push(x); ids.add(x.id); }
+  });
+  return out;
+};
+const newInkRecordId = () => `ink-${globalThis.crypto && globalThis.crypto.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+function ensureInkRecordsForMachine(data, m) {
+  if (!m || !m.id) return;
+  if (!Array.isArray(data.inkRecords)) data.inkRecords = [];
+  CONSUMABLE_ITEMS.forEach(({ key }) => {
+    const row = consumableRows(m).find(x => x.key === key);
+    const records = data.inkRecords.filter(r => r && r.machineId === m.id && r.item === key);
+    const hasDeleted = records.some(r => r.deleted);
+    // Match existing records by value and occurrence, so identical replacements are not collapsed.
+    if (!hasDeleted) {
+      const available = records.filter(r => !r.deleted), used = new Set();
+      row.history.forEach((r, i) => {
+        const match = available.findIndex((a, j) => !used.has(j) && sameConsumable(a, r));
+        if (match >= 0) { used.add(match); return; }
+        const record = normaliseInkRecord({ id: `legacy:${m.id}:${key}:${i}`, machineId: m.id, item: key, date: r.date, quantity: r.quantity, savedAt: '', deleted: false, legacy: true });
+        if (record && !data.inkRecords.some(x => x.id === record.id)) data.inkRecords.push(record);
+      });
+    }
+    // A cleared current value is represented by a tombstone after the earlier records.
+    if (!hasConsumableValue(row) && row.history.length && !data.inkRecords.some(r => r.machineId === m.id && r.item === key && r.deleted)) {
+      const record = normaliseInkRecord({ id: `legacy:${m.id}:${key}:cleared`, machineId: m.id, item: key, date: '', quantity: '', savedAt: '', deleted: true, legacy: true });
+      if (record && !data.inkRecords.some(x => x.id === record.id)) data.inkRecords.push(record);
+    }
+  });
+}
+function rebuildMachineConsumables(data, m) {
+  const legacyRows = consumableRows(m), out = emptyConsumables();
+  CONSUMABLE_ITEMS.forEach(({ key }) => {
+    const target = key === 'maintenanceBox' ? out.maintenanceBox : out.ink[key];
+    const records = (data.inkRecords || []).filter(r => r && r.machineId === m.id && r.item === key);
+    if (!records.length) {
+      const legacy = legacyRows.find(x => x.key === key);
+      target.date = legacy.date; target.quantity = legacy.quantity; target.history = legacy.history;
+      return;
+    }
+    const last = records[records.length - 1], current = last && !last.deleted ? consumableRecord(last) : { date: '', quantity: '' };
+    target.date = current.date; target.quantity = current.quantity;
+    target.history = records.filter(r => !r.deleted && hasConsumableValue(r)).map(consumableRecord);
+  });
+  m.consumables = out;
+}
+function contentInkRecords(content) {
+  const tmp = { machines: Array.isArray(content.machines) ? content.machines : [], inkRecords: normaliseInkRecords(content.inkRecords) };
+  tmp.machines.forEach(m => ensureInkRecordsForMachine(tmp, m));
+  return tmp.inkRecords;
+}
+function mergeInkRecords(data, incoming = []) {
+  const known = new Set(data.machines.map(m => String(m.id))), pending = data.pending || {};
+  const byId = new Map(normaliseInkRecords(data.inkRecords).map(r => [r.id, r]));
+  let added = 0, updated = 0, ignored = 0;
+  normaliseInkRecords(incoming).forEach(r => {
+    if (!known.has(r.machineId) || pending[r.machineId]) { ignored++; return; }
+    const old = byId.get(r.id);
+    if (!old) { byId.set(r.id, r); added++; return; }
+    const oldAt = String(old.savedAt || ''), newAt = String(r.savedAt || '');
+    if ((oldAt && (!newAt || newAt < oldAt)) || JSON.stringify(old) === JSON.stringify(r)) { ignored++; return; }
+    byId.set(r.id, r); updated++;
+  });
+  data.inkRecords = [...byId.values()];
+  return { added, updated, ignored };
+}
+function addInkRecord(data, machine, key, values = {}) {
+  const stored = data.machines.find(m => m.id === machine.id);
+  if (!stored) throw new Error('Unknown machine primary ID.');
+  machine = stored;
+  if (!CONSUMABLE_ITEMS.some(x => x.key === key)) throw new Error('Unknown consumable.');
+  ensureInkRecordsForMachine(data, machine);
+  const record = normaliseInkRecord({ id: values.id || newInkRecordId(), machineId: machine.id, item: key, date: values.date, quantity: values.quantity, savedAt: values.savedAt || new Date().toISOString(), deleted: false });
+  if (!record) throw new Error('Invalid ink record.');
+  if (data.inkRecords.some(x => x.id === record.id)) throw new Error('Ink record ID already exists.');
+  data.inkRecords.push(record);
+  rebuildMachineConsumables(data, machine);
+  return record;
+}
+function syncInkRecords(data, machine, previous) {
+  if (!Array.isArray(data.inkRecords)) data.inkRecords = [];
+  ensureInkRecordsForMachine(data, previous || machine);
+  if (!previous) data.inkRecords.forEach(r => { if (r.machineId === machine.id && !r.savedAt) r.savedAt = new Date().toISOString(); });
+  const before = previous ? consumableRows(previous) : [];
+  consumableRows(machine).forEach((row, i) => {
+    if (previous && sameConsumable(before[i], row)) return;
+    if (!previous) return; // ensure() already created the records for a new machine
+    const records = data.inkRecords.filter(r => r.machineId === machine.id && r.item === row.key), last = records[records.length - 1];
+    if (last) {
+      last.date = row.date; last.quantity = row.quantity; last.deleted = !hasConsumableValue(row); last.savedAt = new Date().toISOString();
+    } else if (hasConsumableValue(row)) {
+      data.inkRecords.push(normaliseInkRecord({ id: newInkRecordId(), machineId: machine.id, item: row.key, date: row.date, quantity: row.quantity, savedAt: new Date().toISOString(), deleted: false }));
+    }
+  });
+  rebuildMachineConsumables(data, machine);
+  return machine;
+}
 
 // ---------- Visit record ----------
 /* The 6 original tasks plus the ARK IT GLOBAL job-list items that were not already covered
@@ -121,17 +237,23 @@ const V1 = { exterior: ['outside'], scanner: ['glass', 'adf', 'copy'], paper: ['
   supplies: ['ink', 'box'], operation: ['ask', 'errors', 'firmware', 'network', 'password', 'demo'] };
 function migrate(data) {
   data.drafts = data.drafts || {}; data.pending = data.pending || {}; data.tombstones = data.tombstones || [];
-  if (data.version >= 2) return data;
-  data.jobs.forEach(j => {
-    const r = j.report; if (!r) return;
-    const tasks = {};
-    for (const t in V1) { const c = V1[t].map(k => (r.checks || {})[k]).filter(Boolean); if (c.length) tasks[t] = c.includes('problem') ? 'issue' : c.every(x => x === 'na') ? 'na' : 'done'; }
-    const out = { ...r, tasks, notes: r.remarks || '', result: Object.values(tasks).includes('issue') ? 'follow' : 'ok' };
-    delete out.remarks; delete out.doneOn;
-    if (j.status === 'done') j.report = out;
-    else { data.drafts[j.machineId] = { ...out, result: '' }; delete j.report; }
-  });
-  data.version = 2;
+  data.machines = Array.isArray(data.machines) ? data.machines : [];
+  data.inkRecords = Array.isArray(data.inkRecords) ? data.inkRecords : [];
+  if (data.version < 2) {
+    (data.jobs || []).forEach(j => {
+      const r = j.report; if (!r) return;
+      const tasks = {};
+      for (const t in V1) { const c = V1[t].map(k => (r.checks || {})[k]).filter(Boolean); if (c.length) tasks[t] = c.includes('problem') ? 'issue' : c.every(x => x === 'na') ? 'na' : 'done'; }
+      const out = { ...r, tasks, notes: r.remarks || '', result: Object.values(tasks).includes('issue') ? 'follow' : 'ok' };
+      delete out.remarks; delete out.doneOn;
+      if (j.status === 'done') j.report = out;
+      else { data.drafts[j.machineId] = { ...out, result: '' }; delete j.report; }
+    });
+  }
+  // Version 3 adds the linked ink-record collection and migrates embedded history once.
+  data.machines.forEach(m => ensureInkRecordsForMachine(data, m));
+  data.machines.forEach(m => rebuildMachineConsumables(data, m));
+  data.version = 3;
   return data;
 }
 
@@ -466,12 +588,15 @@ function mergeMachines(data, incoming) {
   });
   return { added, updated };
 }
-/* The part of the data that belongs in the shared database: machines, plan rules and Saved Visits.
-   The rules give every device the same PM Dates. Planned (open) jobs are rebuilt on each device. */
+/* The part of the data that belongs in the shared database: machines, linked ink records,
+   plan rules and Saved Visits. Planned (open) jobs are rebuilt on each device. */
 const visitJobs = data => data.jobs.filter(j => j.status === 'done' || j.status === 'skipped');
 function shared(data) {
+  data.machines.forEach(m => ensureInkRecordsForMachine(data, m));
+  data.machines.forEach(m => rebuildMachineConsumables(data, m));
   const { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff, logo } = data.settings;
-  return { machines: data.machines, settings: { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff, logo: logo || '' }, visits: visitJobs(data), deletedVisits: data.tombstones || [], syncKey: data.settings.syncKey || '' };
+  const machines = JSON.parse(JSON.stringify(data.machines)), inkRecords = JSON.parse(JSON.stringify(data.inkRecords || []));
+  return { machines, inkRecords, settings: { intervals, areaMonth, perDay, visitsPerDay, planStart, daysOff, logo: logo || '' }, visits: visitJobs(data), deletedVisits: data.tombstones || [], syncKey: data.settings.syncKey || '' };
 }
 /* Merge Saved Visits from another device (or the shared database) into this one, by job id.
    The copy with the later savedAt wins. `deleted` lists visits undone/removed on the other device:
@@ -504,10 +629,16 @@ const recordValue = (v, k) => k === 'consumables'
   ? JSON.stringify(consumableRows({ consumables: v }).map(x => [x.date, x.quantity, x.history.map(r => [r.date, r.quantity])]))
   : String(v || '');
 const sameRecord = (a, b) => DB_FIELDS.every(k => recordValue(a[k], k) === recordValue(b[k], k));
+const inkSignature = (records, machineId) => JSON.stringify(normaliseInkRecords(records).filter(r => r.machineId === machineId).map(r => [r.id, r.item, r.date, r.quantity, r.deleted, r.savedAt || '']).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
 /* data.pending lists records added ('new') or changed ('edit') here that the shared database does not have yet. */
 function checkPending(data, content) {
-  const inDb = new Map(content.machines.map(m => [m.id, m])), was = data.pending; data.pending = {};
-  data.machines.forEach(m => { const r = inDb.get(m.id); if (!r) data.pending[m.id] = 'new'; else if (was[m.id] && !sameRecord(m, r)) data.pending[m.id] = 'edit'; });
+  data.machines.forEach(m => ensureInkRecordsForMachine(data, m));
+  const remoteRecords = contentInkRecords(content), inDb = new Map((content.machines || []).map(m => [m.id, m])), was = data.pending || {}, hasRemoteCollection = Array.isArray(content.inkRecords); data.pending = {};
+  data.machines.forEach(m => {
+    const r = inDb.get(m.id), needsCollection = !hasRemoteCollection && data.inkRecords.some(x => x.machineId === m.id);
+    if (!r) data.pending[m.id] = 'new';
+    else if (needsCollection || (was[m.id] && (!sameRecord(m, r) || inkSignature(data.inkRecords, m.id) !== inkSignature(remoteRecords, m.id)))) data.pending[m.id] = 'edit';
+  });
 }
 const nextNo = data => String(Math.max(0, ...data.machines.map(m => +m.no || 0)) + 1);
 /* Load the shared database. A device that already has machines keeps its own plan rules, dates, visits and pending records. */
@@ -515,15 +646,20 @@ function useShared(data, content, now) {
   if (content.syncKey) data.settings.syncKey = content.syncKey;
   if (content.settings && content.settings.logo !== undefined) data.settings.logo = content.settings.logo;
   if (!data.machines.length) Object.assign(data.settings, content.settings);
+  const incomingRecords = contentInkRecords(content);
+  data.machines.forEach(m => ensureInkRecordsForMachine(data, m));
   checkPending(data, content);
+  content = { ...content, machines: content.machines || [], inkRecords: incomingRecords };
   const res = mergeMachines(data, content.machines.filter(m => !data.pending[m.id]).map(m => ({ interval: '', retired: false, ...m })));
+  const ink = mergeInkRecords(data, incomingRecords);
+  data.machines.forEach(m => { ensureInkRecordsForMachine(data, m); rebuildMachineConsumables(data, m); });
   const synced = mergeVisits(data, content.visits || [], content.deletedVisits || []);
   plan(data, now, { keepOpen: true });
-  return { ...res, ...synced };
+  return { ...res, ...synced, inkRecordsAdded: ink.added, inkRecordsUpdated: ink.updated };
 }
-const emptyData = () => ({ version: 2, machines: [], jobs: [], drafts: {}, pending: {}, tombstones: [], settings: defaultSettings() });
+const emptyData = () => ({ version: 3, machines: [], inkRecords: [], jobs: [], drafts: {}, pending: {}, tombstones: [], settings: defaultSettings() });
 
-const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, SALES_PERSONS, INK_COLOURS, CONSUMABLE_ITEMS, emptyConsumables, consumableRows, consumablesFromValues, addConsumableReplacement, TASKS, TASK_RESULT, RESULTS, isDone, yearProgress, migrate, recordVisit, AREAS,
+const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, SALES_PERSONS, INK_COLOURS, CONSUMABLE_ITEMS, emptyConsumables, consumableRows, consumablesFromValues, addConsumableReplacement, addInkRecord, syncInkRecords, mergeInkRecords, TASKS, TASK_RESULT, RESULTS, isDone, yearProgress, migrate, recordVisit, AREAS,
   stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, machinesFromSheets, warranty, missingInfo,
   defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, shared, useShared, checkPending, nextNo, emptyData, visitJobs, mergeVisits };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PM = api;

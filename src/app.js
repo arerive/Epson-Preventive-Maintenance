@@ -528,14 +528,14 @@ function machineTable() {
   return `<div class="scroll"><table class="cards"><thead><tr><th>Customer</th><th>Model</th><th>Contact</th><th>Warranty Until</th></tr></thead><tbody>${list.map(m => { const c = P.parseContacts(m.contact)[0]; return `<tr><td><a href="#/machine/${m.id}">${e(m.customer)}</a><br><span class="muted">${e(m.location)}${m.location !== m.region ? ', ' + e(m.region) : ''}</span></td><td>${e(m.model)}<br><span class="muted">${e(m.serial)}</span></td><td>${c ? `${e(c.name)}<br><span class="muted">${e(c.phone)}</span>` : '<span class="err">Missing</span>'}</td><td data-l="Warranty">${m.expiry ? P.fmtDate(m.expiry) + ' ' : ''}${warrantyPill(m)}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 const consumableValue = (v, isDate = false) => isDate ? P.fmtDate(v) || '—' : v === '' || v == null ? '—' : typeof v === 'number' ? num(v) : e(v);
-function consumableCard(m) {
-  const rows = P.consumableRows(m);
+function consumableCard(m, inkRecords) {
+  const rows = P.consumableRows(m, inkRecords);
   const body = rows.flatMap(x => {
     const history = x.history.length ? x.history : [{ date: x.date, quantity: x.quantity }];
     const hasCurrent = !!(x.date || (x.quantity !== '' && x.quantity != null));
     return history.map((r, i) => ({ ...r, current: hasCurrent && i === history.length - 1 })).reverse().map(r => `<tr><td>${e(x.label)}</td><td data-l="Date">${consumableValue(r.date, true)}</td><td data-l="Quantity">${consumableValue(r.quantity)}</td><td data-l="Record">${r.current ? '<span class="pill ok">Current</span>' : r.date || r.quantity !== '' && r.quantity != null ? '<span class="muted">Previous</span>' : '—'}</td></tr>`);
   }).join('');
-  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Add Replacement keeps each new ink or maintenance box. Use Edit to correct the current values.</p></section>`;
+  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Add Replacement inserts a record linked to this machine's serial ID. Use Edit to correct the current values.</p></section>`;
 }
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
@@ -545,7 +545,7 @@ function machineView(id) {
   hero(`${m.customer}, ${m.location}`, `${back('#/machines', 'Machines')} · ${e(m.model)} · ${e(m.serial)}`);
   return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details Complete'}</strong></div><div class="bar-actions">${m.retired ? adminOnly(`<button class="button secondary" data-act="unretire" data-k="${id}">Return To Schedule</button>`) : `<a class="button" href="#/record/${id}">Record Visit</a>`}${adminOnly(`<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}`)}</div></div>
   <section class="card"><h2 class="section-title">Asset Details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Sales Person', e(m.salesPerson)], ['Contact', e(m.contact)], ['Warranty Start', P.fmtDate(m.start)], ['Warranty Expiry', `${P.fmtDate(m.expiry) || 'No Date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty Page Limit', num(m.pageLimit)], read.length && ['Last Page Counter', num(read.at(-1).report.pages)], avg && ['Average Pages A Month', avg]], 'three')}</section>
-  ${consumableCard(m)}`;
+  ${consumableCard(m, data.inkRecords)}`;
 }
 const cleanSerial = s => s.toUpperCase().replace(/\s/g, '');
 /* Marks a record as not on GitHub yet. */
@@ -559,8 +559,8 @@ function pendingVisits() {
   (data.tombstones || []).forEach(t => { const r = inDb.get(t.id); if (r && (!r.savedAt || t.at > r.savedAt)) ids.add(t.id); });
   return ids.size;
 }
-function consumableFields(m) {
-  const rows = P.consumableRows(m);
+function consumableFields(m, inkRecords) {
+  const rows = P.consumableRows(m, inkRecords);
   return `<fieldset class="full"><legend>Consumable Ink And Maintenance Box</legend><p class="help">Optional. These correct the current values; use Add Replacement on the asset page to keep a new record.</p><div class="fields after">${rows.flatMap(x => [
     field(`${x.label} Date`, x.key + 'Date', x.date, `type="date" min="${minDate}" max="${maxDate}"`),
     field(`${x.label} Quantity`, x.key + 'Quantity', x.quantity, 'type="number" min="0" step="any" inputmode="decimal"'),
@@ -587,7 +587,7 @@ async function machineDialog(m) {
     ${field('Warranty Start', 'start', m.start, `type="date" min="${minDate}" max="${maxDate}"`)}${field('Warranty End', 'expiry', m.expiry, `type="date" min="${minDate}" max="${maxDate}"`)}
     ${field('Area', 'area', '')}
     <div class="field"><label for="f_salesPerson">Sales Person</label><select id="f_salesPerson" name="salesPerson">${options([['', 'Choose Sales Person'], ...salesPeople], m.salesPerson)}</select></div>
-    ${consumableFields(m)}
+    ${consumableFields(m, data.inkRecords)}
 </div>`, isNew ? 'Add record' : 'Save', {
     check: v => {
       if (!v.customer.trim() || !v.model.trim() || !v.serial.trim()) return 'Customer, Model And Serial Number Are Required.';
@@ -607,6 +607,7 @@ async function machineDialog(m) {
   const out = { ...m, ...v, consumables, model: v.model.toUpperCase(), serial, id: isNew ? serial : m.id, ...(isNew && { no: P.nextNo(data) }), site: same ? m.site : loc.site, area: v.area || (same ? m.area : loc.area) };
   const changed = isNew || out.area !== m.area || String(out.interval || '') !== String(m.interval || '') || out.model !== m.model;
   if (isNew) { data.machines.push(out); data.pending[serial] = 'new'; } else { touch(m.id); if (changed) data.jobs = data.jobs.filter(j => j.machineId !== m.id || j.status !== 'open' || j.date <= now || j.pinned); data.machines[data.machines.findIndex(x => x.id === m.id)] = out; }
+  P.syncInkRecords(data, out, isNew ? null : m);
   P.plan(data, now, { keepOpen: true }); save(); toast(isNew ? `Record No. ${out.no} added` : 'Record Saved');
   if (isNew && page(location.href) !== 'settings') location.hash = '#/machine/' + serial; else render();
 }
@@ -628,7 +629,7 @@ async function consumableDialog(m) {
   if (!v) return;
   const item = P.CONSUMABLE_ITEMS.find(x => x.key === v.item);
   if (!item) return;
-  m.consumables = P.addConsumableReplacement(m.consumables, item.key, { date: v.date, quantity: v.quantity });
+  P.addInkRecord(data, m, item.key, { date: v.date, quantity: v.quantity });
   touch(m.id); save(); render(); toast(`${item.label} Replacement Added`);
 }
 
@@ -701,7 +702,7 @@ function excelSheets() {
   return [
     { name: 'PM Schedule', cols: [13, 6, 30, 30, 20, 12, 14, 20, 22, 14, 14, 27, 13, 16, 12, ...P.TASKS.map(() => 14), 22, 36], freeze: 0, rows: [['PM Date', 'Day', 'Area', 'Customer', 'Location', 'Model', 'Serial Number', 'Contact', 'Phone', 'Warranty Until', 'Warranty', 'PM Status', 'Completed', 'Technician', 'Page Counter', ...P.TASKS.map(t => t[1]), 'Parts Used', 'Notes'], ...sched] },
     { name: 'Year Plan', cols: [30, 30, 18, 10, ...months.map(() => 10)], freeze: 2, rows: [['Area', 'Customer', 'Site', 'Machines', ...months.map(P.monthLabel)], ...rows.map(r => [r.area, r.customer, r.site, r.n, ...months.map(i => { const c = r.cells[i]; if (!c) return ''; const done = c.every(v => v.jobs.every(P.isDone)); return c.length === 1 ? { d: c[0].date, s: done ? 'shortDone' : 'short' } : { v: c.map(v => P.fmtDate(v.date).slice(0, -5)).join(', '), ...(done && { s: 'done' }) }; })])] },
-    { name: 'Machines', cols: [6, 30, 15, 20, 12, 14, 14, 14, 14, 14, 20, 22, 14, 12, 13, 13, 22, ...P.CONSUMABLE_ITEMS.flatMap(() => [16, 14])], freeze: 0, rows: [['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone', 'Sales Person', 'PM Every (Months)', 'Last PM', 'Next PM', 'Missing Details', ...P.CONSUMABLE_ITEMS.flatMap(({ label }) => [`${label} Date`, `${label} Quantity`])], ...active.map(m => [+m.no || m.no || '', m.customer, m.region, m.location, m.model, m.serial, date(m.start), date(m.expiry), W(m), m.pageLimit || '', ...cts(m), m.salesPerson || '', P.intervalOf(m, data.settings), date(lastDone(m.id)?.doneOn), date(nextOpen(m.id)?.date), P.missingInfo(m).join(', '), ...P.consumableRows(m).flatMap(x => [x.date ? { d: x.date } : '', x.quantity])])] },
+    { name: 'Machines', cols: [6, 30, 15, 20, 12, 14, 14, 14, 14, 14, 20, 22, 14, 12, 13, 13, 22, ...P.CONSUMABLE_ITEMS.flatMap(() => [16, 14])], freeze: 0, rows: [['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone', 'Sales Person', 'PM Every (Months)', 'Last PM', 'Next PM', 'Missing Details', ...P.CONSUMABLE_ITEMS.flatMap(({ label }) => [`${label} Date`, `${label} Quantity`])], ...active.map(m => [+m.no || m.no || '', m.customer, m.region, m.location, m.model, m.serial, date(m.start), date(m.expiry), W(m), m.pageLimit || '', ...cts(m), m.salesPerson || '', P.intervalOf(m, data.settings), date(lastDone(m.id)?.doneOn), date(nextOpen(m.id)?.date), P.missingInfo(m).join(', '), ...P.consumableRows(m, data.inkRecords).flatMap(x => [x.date ? { d: x.date } : '', x.quantity])])] },
     { name: 'PM Checklist', cols: [60, 10, 10, 14], freeze: 0, rows: [['Task', ...Object.values(P.TASK_RESULT)], ...P.TASKS.map(t => [t[1], '', '', ''])] },
   ];
 }
@@ -817,8 +818,11 @@ const act = {
     let res; try { res = /\.csv$/i.test(file.name) ? P.machinesFromCSV(await file.text()) : P.machinesFromSheets(await window.XLSXWriter.read(await file.arrayBuffer())); } catch (x) { return ask('Could Not Import', `<p>${e(x.message)}</p>`, 'Close'); }
     const fresh = res.machines.filter(m => !mach(m.id)).length, x = res.machines.find(m => m.expiry);
     if (!await ask('Import Machines?', `<p>${plural(fresh, 'New Machine')} And ${plural(res.machines.length - fresh, 'Machine')} To Update. PM History Stays.</p>${x ? `<br><p>Date Check: Warranty For ${e(x.customer)} Ends ${P.fmtDate(x.expiry)}.</p>` : ''}${res.skipped.length ? `<br><p class="err">Not Imported: ${res.skipped.slice(0, 8).map(s => `Row ${s.row} (${s.why})`).join(', ')}${res.skipped.length > 8 ? ` and ${res.skipped.length - 8} More` : ''}</p>` : ''}`, 'Import')) return;
+    const previousMachines = new Map(res.machines.map(m => [m.id, mach(m.id)]));
     res.machines.forEach(m => { const x = mach(m.id); if (!x) data.pending[m.id] = 'new'; else touch(m.id); });
-    P.mergeMachines(data, res.machines); P.checkPending(data, master); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Machines Imported');
+    P.mergeMachines(data, res.machines);
+    res.machines.forEach(m => P.syncInkRecords(data, m, previousMachines.get(m.id) || null));
+    P.checkPending(data, master); if (data.machines.length) P.plan(data, now, { keepOpen: true }); save(); render(); toast('Machines Imported');
   }); },
   async move(k) {
     const v = visits(data.jobs).find(x => x.key === k), open = v.jobs.filter(j => j.status === 'open');
@@ -842,7 +846,7 @@ const act = {
     const m = mach(k);
     if (jobsOf(k).some(j => j.status === 'done')) return toast('This Record Has Saved Visits. Delete Those Visits First');
     if (!await ask('Delete This New Record?', `<p>${e(m.customer)}, ${e(m.model)}, ${e(m.serial)}. Its Planned PM Dates Are Deleted Too.</p>`, 'Delete Record', { danger: true })) return;
-    data.machines = data.machines.filter(x => x.id !== k); data.jobs = data.jobs.filter(j => j.machineId !== k); delete data.pending[k]; delete data.drafts[k]; save(); render(); toast('Record Deleted');
+    data.machines = data.machines.filter(x => x.id !== k); data.jobs = data.jobs.filter(j => j.machineId !== k); data.inkRecords = (data.inkRecords || []).filter(r => r.machineId !== k); delete data.pending[k]; delete data.drafts[k]; save(); render(); toast('Record Deleted');
   },
   addUser() { userDialog(); }, editUser(k) { userDialog(k); }, newPw() { const f = $('#f_newpw'); f.value = window.LOCK.newPassword(); f.select(); },
   async dropUser(k) {
