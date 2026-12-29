@@ -387,6 +387,31 @@ test('a super admin can add, change and remove users without knowing the other p
   // The old user key does not open the new file either.
   for (const u of third.users) await assert.rejects(LOCK.dec(team.users[1].key, u.key));
 });
+test('any technician can re-publish the database without the super admin, and every password still opens it', async () => {
+  const t = LOCK.newTeam(); t.changed = 'a';
+  t.users.push(await LOCK.setPassword(t, { id: 'boss', name: 'Boss', role: 'admin', pages: [] }, 'boss-long-password'));
+  t.users.push(await LOCK.setPassword(t, { id: 'techs', name: 'All technicians', role: 'tech', pages: ['machines'] }, 'techs-long-password'));
+  const first = copy(await LOCK.seal(P.shared(make()), t));
+  const tech = await LOCK.open(first, 'techs-long-password');
+  assert.equal(tech.team, undefined);                       // a technician still has no admin key
+  const content = copy(tech.content);
+  content.machines[0].customer = 'Edited By A Technician';
+  const second = copy(await LOCK.republish(first, content, tech.dataKey));
+  // The change is published and nobody's password changed.
+  assert.equal((await LOCK.open(second, 'boss-long-password')).content.machines[0].customer, 'Edited By A Technician');
+  assert.equal((await LOCK.open(second, 'techs-long-password')).content.machines[0].customer, 'Edited By A Technician');
+  // The wrapped user keys and the vault are untouched: that is what saves the super admin from having to take part.
+  assert.deepEqual(second.users, first.users);
+  assert.deepEqual(second.vault, first.vault);
+  assert.notEqual(second.data.data, first.data.data);
+  assert.ok(second.saved >= first.saved);
+  // A super admin save still rotates the data key, so a removed user cannot open later versions.
+  const dataKeyOf = async (entry, userKey) => (await LOCK.dec(userKey, entry.key)).dataKey;
+  const rotated = copy(await LOCK.seal(content, { ...t, users: t.users.map(u => ({ ...u })) }));
+  assert.notEqual(await dataKeyOf(rotated.users[0], t.users[0].key), await dataKeyOf(first.users[0], t.users[0].key));
+  assert.equal(await dataKeyOf(second.users[0], t.users[0].key), await dataKeyOf(first.users[0], t.users[0].key));   // technician save keeps the key
+});
+
 test('loading the database on a device with visits keeps them', () => {
   const a = make(), d = make(); const j = d.jobs.find(x => x.machineId === 'S002'); rec(d, { jobId: j.id }); d.settings.perDay = 3;
   const before = JSON.stringify(d.jobs); P.useShared(d, JSON.parse(JSON.stringify(P.shared(a))), NOW);
