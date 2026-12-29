@@ -18,7 +18,7 @@ To import your own Excel file (.xlsx or .csv), open the site and choose **Choose
 
 For one offline file with the locked database inside, run `node build.mjs` and open `private/ArifPM.html`. It asks for the same passwords.
 
-Records are saved in that browser on that device first. To sync between devices, see **Sync between devices** in Settings. Use **Settings > Download backup** often as well.
+**Sync Now** in the header, on its own row under the tabs, pulls the latest shared database and syncs visits from anywhere in the app. Records are saved in that browser on that device first. To sync between devices, see **Sync between devices** in Settings. Use **Settings > Download backup** often as well.
 
 ## Users and page access
 
