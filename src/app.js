@@ -536,7 +536,7 @@ function consumableActions(m, item, record) {
   const date = record.date && record.date.d ? record.date.d : record.date;
   const label = `${item.label}${date ? ' ' + P.fmtDate(date) : ''}`;
   return adminOnly(`<div class="actions consumable-actions">
-    <button type="button" class="icon-button" data-act="editConsumable" data-k="${e(m.id)}" data-record="${e(record.id)}" aria-label="Edit ${e(label)}" title="Edit"><span aria-hidden="true">✎</span></button>
+    <button type="button" class="icon-button" data-act="editConsumable" data-k="${e(m.id)}" data-record="${e(record.id)}" aria-label="Edit ${e(label)}" title="Edit"><span class="edit-pencil" aria-hidden="true">✎</span></button>
     <button type="button" class="icon-button delete" data-act="deleteConsumable" data-k="${e(m.id)}" data-record="${e(record.id)}" aria-label="Delete ${e(label)}" title="Delete"><span aria-hidden="true">🗑</span></button>
   </div>`);
 }

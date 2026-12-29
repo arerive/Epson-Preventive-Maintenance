@@ -139,6 +139,7 @@ dialog.consumable-dialog { max-height: none; overflow-y: visible; }
 .icon-button { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--blue); font-size: 17px; line-height: 1; cursor: pointer; }
 .icon-button:hover { background: var(--tint); }
 .icon-button.delete { color: var(--red); }
+.edit-pencil { display: inline-block; transform: rotate(45deg); }
 .cap-pill { margin-left: 6px; padding: 3px 6px; font-size: 10px; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 11px 17px; border-radius: 8px; max-width: calc(100vw - 32px); visibility: hidden; z-index: 9; }
 #toast.on { visibility: visible; }
