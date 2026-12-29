@@ -29,6 +29,8 @@ For one offline file with the locked database inside, run `node build.mjs` and o
 
 In **Settings > Users and page access** a super admin adds users, creates their passwords, chooses **Access** (Technician, Sub Admin or Super Admin), chooses their pages, ticks **Can Edit Machines** for a plain technician who must maintain the machine records, or removes them. The Machines Page must be ticked too. Changes start working after **Save to Database**.
 
+Signing in lands on the page that role works on most: **Dashboard** for a super admin and for a sub admin, **Form** for a technician (or the first page that user may open, if Form is not one of them). A link straight to one machine or visit still opens that page.
+
 Page access controls what the site shows. It is not strong protection against a technician with programming skills: every user's password opens the same database. Give a password only to people who may see the customer list.
 
 ## Database
