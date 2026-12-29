@@ -89,7 +89,7 @@ const DB_FILE = 'data/database.json', DB_UPLOAD = 'https://github.com/arerive/Ep
 const GH_REPO = 'arerive/EpsonPM', VISITS_DIR = 'data/visits', TOKEN_KEY = 'arifpm-gh-token';   // auto-sync storage in the repo (encrypted month files)
 const DB_KEY = 'arifpm-db';   // copy of the locked file, so the password also works without internet
 let box = window.PM_BOX || null, unlocked = false, fetching;
-let master, me, team, sessionKey = null, syncedState = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, this tab's user key for Sync Now, and the last auto-synced visits. In-memory only.
+let master, me, team, sessionKey = null, sessionDataKey = null, syncedState = null;   // the opened database, the signed-in user, (super admin only) all users with their keys, this tab's user key for Sync Now, and the last auto-synced visits. In-memory only.
 if (!box) try { box = JSON.parse(localStorage.getItem(DB_KEY)); if (box.format !== window.LOCK.FORMAT) box = null; } catch { /* no copy yet */ }
 async function fetchBox() {
   if (!/^http/.test(location.protocol)) return;
@@ -125,7 +125,7 @@ async function unlock(f) {
 /* Merge the opened shared database into this device and remember who is signed in. */
 async function applyDb(db) {
   const content = db.content;
-  sessionKey = db.key || sessionKey;
+  sessionKey = db.key || sessionKey; sessionDataKey = db.dataKey || sessionDataKey;
   if (!data.machines.length || box.saved > (data.dbSaved || '')) {
     const r = P.useShared(data, content, now); data.dbSaved = box.saved; save();
     toast(r.added || r.updated || r.removed ? `${plural(content.machines.length, 'Asset')} Loaded From The Database, Visits Synced` : `${plural(content.machines.length, 'Asset')} Loaded From The Database`);
@@ -144,7 +144,7 @@ async function syncNow() {
     await applyDb(db);
   }
   let note = '';
-  try { if (await syncVisits()) note = ' Visits Synced Too.'; else if (await ghToken() && !data.settings.syncKey) note = ' Visits auto-sync needs the super admin to Save To GitHub once.'; }
+  try { if (await syncVisits()) note = ' Visits Synced Too.'; else if (await ghToken() && !data.settings.syncKey) note = ' Visits auto-sync needs one Save To Database first.'; }
   catch (err) { note = ' Visits Auto-Sync Failed: ' + err.message; }
   render(); toast('Synced With The Shared Database.' + note);
 }
@@ -255,22 +255,37 @@ function maybeSyncVisits() {
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => { syncVisits().then(ok => { if (ok) render(); }).catch(err => toast('Auto-Sync Failed: ' + err.message)); }, 800);
 }
+/* Save this device's records to the shared database file.
+   A super admin re-locks with a fresh key (so a removed user cannot open later versions).
+   Every other signed-in user re-publishes with the data key already open in this tab, so a
+   technician can save without the super admin and without knowing anyone else's password. */
 async function lockFile(f) {
-  const b = f.querySelector('button'); b.disabled = true;
+  const b = f && f.querySelector('button'); if (b) b.disabled = true;
+  const stop = msg => { if (b) b.disabled = false; toast(msg); return undefined; };
   if (!data.settings.syncKey) { data.settings.syncKey = window.LOCK.newKey(); save(); }   // key that locks technician visit files and the sync token copy in this browser
-  const content = P.shared(data), sealed = await window.LOCK.seal(content, team), text = JSON.stringify(sealed, null, 1) + '\n';
-  const token = await ghToken();
+  const shared = P.shared(data);
+  let sealed, content;
+  if (isAdmin()) {
+    content = shared; sealed = await window.LOCK.seal(content, team);
+  } else {
+    if (!sessionDataKey) return stop('Save Needs This Tab To Know The Database Key. Tap Sync Now, Then Try Again');
+    if (!master || !master.team || !master.team.users.length) return stop('The User List Is Missing From This Device. Tap Sync Now, Then Try Again');
+    content = { ...shared, team: master.team };                      // the published user list stays exactly as it is
+    sealed = await window.LOCK.republish(box, content, sessionDataKey);
+  }
+  const text = JSON.stringify(sealed, null, 1) + '\n', token = await ghToken();
   if (token && /^http/.test(location.protocol)) {
     try {
       await ghPublishFile(DB_FILE, text, 'Update PM database', token);
       data.dbSaved = sealed.saved;
-      master = { ...content, team: { changed: team.changed, users: team.users.map(({ id, name, role, pages, machineEdit }) => ({ id, name, role, pages, machineEdit })) } };
+      master = isAdmin() ? { ...content, team: { changed: team.changed, users: team.users.map(({ id, name, role, pages, machineEdit }) => ({ id, name, role, pages, machineEdit })) } } : content;
       P.checkPending(data, master); rememberSynced(P.visitJobs(data), data.tombstones || []); save();
-      b.disabled = false; render(); return toast('Database Saved To GitHub Directly. Devices Will Sync');
+      if (b) b.disabled = false; render(); return toast('Database Saved. Every Device Picks It Up With Sync Now');
     } catch (err) { toast('Direct Save Failed (' + err.message + '). Downloading The File Instead'); }
   }
-  b.disabled = false;
-  download('database.json', [text], 'application/json'); toast('Locked File Downloaded. Now Upload It To GitHub');
+  if (b) b.disabled = false;
+  download('database.json', [text], 'application/json');
+  toast('Locked File Downloaded. Upload It To GitHub, Or Save A Sync Token To Publish Directly');
 }
 
 // ---------- Users And Page Access ----------
@@ -280,12 +295,12 @@ const isAdmin = () => !!team, can = p => isAdmin() || p === 'settings' || me.pag
 const ROLES = { tech: 'Technician', subadmin: 'Sub Admin', admin: 'Super Admin' };
 const isSubAdmin = () => !!me && me.role === 'subadmin';
 const canEditMachines = () => isAdmin() || isSubAdmin() || !!(me && me.machineEdit), machineOnly = html => canEditMachines() ? html : '';
-/* User changes that are not on GitHub yet are kept on this device, locked with the admin key. */
+/* User changes that are not in the database yet are kept on this device, locked with the admin key. */
 const TEAM_KEY = 'arifpm-team', teamPending = () => team.changed !== master.team.changed;
 async function loadTeam() {
   let d; try { d = await window.LOCK.dec(team.adminKey, JSON.parse(localStorage.getItem(TEAM_KEY))); } catch { return; }
   if (d.changed === master.team.changed) return;
-  if (d.seen.includes(master.team.changed)) team = d; else toast('User Changes On This Device Were Replaced By Newer Ones From GitHub');
+  if (d.seen.includes(master.team.changed)) team = d; else toast('User Changes On This Device Were Replaced By Newer Ones From The Database');
 }
 async function saveTeam(users) {
   team = { ...team, users, seen: [...(team.seen || []), team.changed], changed: new Date().toISOString() };
@@ -298,7 +313,7 @@ function limitLinks() {
 }
 function usersCard() {
   return `<section class="card" id="users"><div class="card-head"><h2>Users And Page Access</h2><button class="button" data-act="addUser">Add User</button></div>
-    <p class="muted">Each User Has Their Own Password. It Decides Which Pages They Can Open.</p>${teamPending() ? '<p class="after"><span class="pill warn">Not On GitHub Yet</span> <span class="small muted">These Changes Start Working After You Save To GitHub Below.</span></p>' : ''}
+    <p class="muted">Each User Has Their Own Password. It Decides Which Pages They Can Open.</p>${teamPending() ? '<p class="after"><span class="pill warn">Not In The Database Yet</span> <span class="small muted">These Changes Start Working After You Save To Database Below.</span></p>' : ''}
     ${team.users.map(u => `<div class="record"><span><strong>${e(u.name)}${u.id === me.id ? ' (You)' : ''}</strong><small>${u.role === 'admin' ? 'Super Admin · All Pages' : `${ROLES[u.role] || 'Technician'} · ${Object.keys(PAGES).filter(p => u.pages.includes(p)).map(p => PAGES[p]).join(', ')}${u.role === 'subadmin' ? ' · Can Edit Machines' : u.machineEdit ? ' · Can Edit Machines' : ''}`}</small></span><span class="actions"><button class="button secondary" data-act="editUser" data-k="${e(u.id)}" aria-label="Edit ${e(u.name)}">Edit</button>${u.id === me.id ? '' : `<button class="button danger" data-act="dropUser" data-k="${e(u.id)}" aria-label="Remove ${e(u.name)}">Remove</button>`}</span></div>`).join('')}</section>`;
 }
 async function userDialog(id) {
@@ -324,7 +339,7 @@ async function userDialog(id) {
   if (pw) await window.LOCK.setPassword(team, out, pw);
   await saveTeam(old ? team.users.map(x => x.id === id ? out : x) : [...team.users, out]); render();
   if (!pw) return toast('User Saved');
-  await ask(`Password For ${out.name}`, `<p>Write It Down Or Copy It Now. It Is Not Shown Again.</p><p class="pw" id="pwshow">${e(pw)}</p><p class="muted">It Starts Working After You Save To GitHub.${old ? ' Until Then The Old Password Still Works.' : ''}</p>`, 'Copy and close', { Cancel: 'Close', check: async () => { try { await navigator.clipboard.writeText(pw); toast('Password Copied'); return ''; } catch { getSelection().selectAllChildren($('#pwshow')); return 'Copying is blocked here. The password is selected, so copy it by hand, then choose Close.'; } } });
+  await ask(`Password For ${out.name}`, `<p>Write It Down Or Copy It Now. It Is Not Shown Again.</p><p class="pw" id="pwshow">${e(pw)}</p><p class="muted">It Starts Working After You Save To Database.${old ? ' Until Then The Old Password Still Works.' : ''}</p>`, 'Copy and close', { Cancel: 'Close', check: async () => { try { await navigator.clipboard.writeText(pw); toast('Password Copied'); return ''; } catch { getSelection().selectAllChildren($('#pwshow')); return 'Copying is blocked here. The password is selected, so copy it by hand, then choose Close.'; } } });
 }
 
 // ---------- Dashboard (home page) ----------
@@ -526,7 +541,7 @@ function machines(arg) {
   if (TESTS[arg]) wf = arg;
   const n = pool('all').length;
   hero('Machines', 'Warranty And Contacts For Every Asset.');
-  return `<div class="bar"><div><strong>${plural(n, 'Asset')} Loaded</strong><small>${isAdmin() ? 'Stored In This Browser. Nothing Is Uploaded.' : canEditMachines() ? 'Stored In This Browser. Your Machine Changes Stay On This Device Until A Super Admin Saves To GitHub.' : 'Stored In This Browser. Nothing Is Uploaded.'}</small></div><div class="bar-actions">${machineOnly('<button class="button secondary" data-act="addMachine">Add New Record</button>')}<button class="button secondary" data-act="excel">Export To Excel</button></div></div>
+  return `<div class="bar"><div><strong>${plural(n, 'Asset')} Loaded</strong><small>${isAdmin() ? 'Stored In This Browser. Nothing Is Uploaded.' : canEditMachines() ? 'Stored In This Browser. Tap Save To Database In The Header To Share Your Changes.' : 'Stored In This Browser. Nothing Is Uploaded.'}</small></div><div class="bar-actions">${machineOnly('<button class="button secondary" data-act="addMachine">Add New Record</button>')}<button class="button secondary" data-act="excel">Export To Excel</button></div></div>
   <section class="card"><div class="field"><label for="q">Find Asset By Customer, Location, Model Or Serial Number</label><input id="q" type="search" value="${e(q)}" data-in="q"></div>
   <div class="chips">${Object.keys(TESTS).map(k => { const c = pool(k).length; return c || k === 'all' || k === wf ? `<button data-act="wf" data-k="${k}" aria-pressed="${wf === k}">${TESTS[k][0]} (${c})</button>` : ''; }).join('')}</div>
   <div id="mlist">${machineTable()}</div></section>`;
@@ -584,7 +599,7 @@ function machineView(id) {
   ${consumableCard(m, data.inkRecords)}`;
 }
 const cleanSerial = s => s.toUpperCase().replace(/\s/g, '');
-/* Marks a record as not on GitHub yet. */
+/* Marks a record as not in the database yet. */
 const touch = id => { data.pending[id] = data.pending[id] || 'edit'; };
 /* Remembers a Deleted Visit so the deletion travels with the next sync instead of the visit coming back. */
 const tombstone = id => { data.tombstones = [...(data.tombstones || []).filter(t => t.id !== id), { id, at: new Date().toISOString() }]; };
@@ -700,15 +715,15 @@ async function editConsumableDialog(m, record) {
 // ---------- Settings ----------
 function databaseCard() {
   const ids = Object.keys(data.pending).filter(mach), list = ids.slice(0, 10), n = pool('all').length;
-  return `<section class="card" id="db"><div class="card-head"><h2>Database</h2><span class="help">${box ? `Last saved to GitHub ${savedDay(box.saved)}` : ''}</span></div>
+  return `<section class="card" id="db"><div class="card-head"><h2>Database</h2><span class="help">${box ? `Last saved to the database ${savedDay(box.saved)}` : ''}</span></div>
     <div class="addrow"><p class="muted">${plural(n, 'Record')}. Add a printer one at a time here.</p><button class="button" data-act="addMachine">Add New Record</button></div>
-    ${ids.length ? `<h3 class="after">Not On GitHub Yet (${ids.length})</h3>${list.map(id => { const m = mach(id), isNew = data.pending[id] === 'new'; return `<div class="record"><span><strong><a href="#/machine/${e(id)}">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</a></strong><small>${isNew ? 'New record' : 'Changed'}${m.no ? `, No. ${e(m.no)}` : ''}${m.location ? ` · ${e(m.location)}` : ''}</small></span>${isNew ? `<button class="button danger" data-act="dropNew" data-k="${e(id)}" aria-label="Delete ${e(m.customer)}, ${e(m.serial)}">Delete</button>` : ''}</div>`; }).join('')}${ids.length > 10 ? `<p class="help after">And ${ids.length - 10} more.</p>` : ''}` : ''}
+    ${ids.length ? `<h3 class="after">Not In The Database Yet (${ids.length})</h3>${list.map(id => { const m = mach(id), isNew = data.pending[id] === 'new'; return `<div class="record"><span><strong><a href="#/machine/${e(id)}">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</a></strong><small>${isNew ? 'New record' : 'Changed'}${m.no ? `, No. ${e(m.no)}` : ''}${m.location ? ` · ${e(m.location)}` : ''}</small></span>${isNew ? `<button class="button danger" data-act="dropNew" data-k="${e(id)}" aria-label="Delete ${e(m.customer)}, ${e(m.serial)}">Delete</button>` : ''}</div>`; }).join('')}${ids.length > 10 ? `<p class="help after">And ${ids.length - 10} more.</p>` : ''}` : ''}
   </section>`;
 }
 function publishCard() {
-  const n = Object.keys(data.pending).filter(mach).length, users = teamPending(), visits = pendingVisits(), any = n || users || visits;
-  return `<form id="lock" class="card"><div class="card-head"><h2>Save To GitHub</h2>${any ? '<span class="pill warn">Changes Waiting</span>' : '<span class="pill ok">Up To Date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'Record'), users && 'user changes', visits && plural(visits, 'Saved Visit')].filter(Boolean).join(' and ')} on this device only. Save To GitHub so every device gets them.` : 'Do this after you add or change records, users or visits.'}</p>
-    <div class="actions after"><button class="button${any ? '' : ' secondary'}">${hasTokenRaw() ? '1. Save To GitHub now' : '1. Download locked file'}</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload it to GitHub (fallback)</a></div><p class="help after">${hasTokenRaw() ? 'A sync token is saved on this device, so step 1 uploads <b>database.json</b> to GitHub directly — no manual upload needed. ' : ''}Without a token: on GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again or tap Sync Now to check that it says Up To Date.</p></form>`;
+  const n = Object.keys(data.pending).filter(mach).length, users = isAdmin() && teamPending(), visits = pendingVisits(), any = n || users || visits;
+  return `<form id="lock" class="card"><div class="card-head"><h2>Save To Database</h2>${any ? '<span class="pill warn">Changes Waiting</span>' : '<span class="pill ok">Up To Date</span>'}</div><p class="muted">${any ? `${[n && plural(n, 'Record'), users && 'user changes', visits && plural(visits, 'Saved Visit')].filter(Boolean).join(' and ')} on this device only. Save To Database so every device gets them.` : 'Do this after you add or change records, users or visits.'}</p>
+    <div class="actions after"><button class="button${any ? '' : ' secondary'}">${hasTokenRaw() ? '1. Save To Database Now' : '1. Download Locked File'}</button><a class="button secondary" href="${DB_UPLOAD}" target="_blank" rel="noopener">2. Upload It To GitHub (Fallback)</a></div><p class="help after">${hasTokenRaw() ? 'A sync token is saved on this device, so step 1 writes <b>database.json</b> straight to GitHub — no manual upload, no super admin needed. ' : ''}Without a token: on GitHub, drop in the file and choose Commit changes. The file must be named exactly <b>database.json</b>, not database (1).json. Wait about a minute, then open this site again or tap Sync Now to check that it says Up To Date.</p></form>`;
 }
 function logoCard() {
   const logo = data.settings.logo || '';
@@ -716,7 +731,7 @@ function logoCard() {
   <p class="muted">Shown at the top of generated PDF reports (and printed forms) on every device. JPG or PNG; the image is resized and saved in the shared database.</p>
   ${logo ? `<div class="after"><img src="${e(logo)}" alt="Report Logo" style="max-height:64px;width:auto"></div>` : ''}
   <div class="actions after"><button type="button" class="button secondary" data-act="logo">Choose Logo Image</button>${logo ? '<button type="button" class="button danger" data-act="clearLogo">Remove Logo</button>' : ''}</div>
-  <p class="help after">After Choosing Or Removing A Logo, Tap <b>Save To GitHub</b> Below (Or Sync Now With A Token) So Technicians' Devices Receive It Too.</p></section>`;
+  <p class="help after">After Choosing Or Removing A Logo, Tap <b>Save To Database</b> Below (Or Sync Now With A Token) So Technicians' Devices Receive It Too.</p></section>`;
 }
 function syncCard() {
   const visits = pendingVisits(), hasTok = hasTokenRaw();
@@ -725,7 +740,7 @@ function syncCard() {
   <div class="actions after"><button type="button" class="button secondary" data-act="syncNow">Sync Now</button><button type="button" class="button secondary" data-act="exportVisits">Send My Visits To Super Admin</button>${isAdmin() ? '<button type="button" class="button secondary" data-act="importVisits">Import Technician Visits</button>' : ''}</div>
   <form id="ghtoken" class="after"><div class="fields"><div class="field full"><label for="f_ghtoken">${isAdmin() ? 'GitHub Auto-Sync Token' : 'Auto-Sync Token (From Super Admin)'}</label><input type="password" id="f_ghtoken" name="token" autocomplete="off" spellcheck="false" placeholder="${hasTok ? 'Token Saved On This Device — Paste A New One To Replace It' : 'Paste The Token From The Super Admin'}"></div></div>
   <div class="actions after"><button class="button secondary">Save Token</button><button type="button" class="button secondary" data-act="clearToken">Remove Token</button></div></form>
-  <p class="help after">${isAdmin() ? `<b>One-Time Setup:</b> On GitHub, Open Settings → Developer Settings → Fine-Grained Tokens → Generate Token. Choose Owner <b>arerive</b>, “Only Select Repositories” → <b>EpsonPM</b>, Repository Permissions → <b>Contents: Read And Write</b>. Send that token once to each technician (e.g. WhatsApp); each person pastes it in this box on their own device. Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost. Without a token, the manual <b>Send My Visits</b> / <b>Import Technician Visits</b> Buttons Above Still Work As Fallback. With A Token Saved On This Device, <b>Save To GitHub</b> below also publishes machines/users directly.` : `<b>Token:</b> Paste The Token Your Super Admin Sent You And Tap <b>Save Token</b> — Once Only. After That, Your Visits Sync Automatically And You Do Not Need To Send Files. Keep The Token Private And Do Not Share It With Anyone. Changed Phone? Paste It Again On The New Phone, Or Ask The Super Admin For A Fresh One. Without A Token, <b>Send My Visits To Super Admin</b> above still works as the manual fallback.`}</p></section>`;
+  <p class="help after">${isAdmin() ? `<b>One-Time Setup:</b> On GitHub, Open Settings → Developer Settings → Fine-Grained Tokens → Generate Token. Choose Owner <b>arerive</b>, “Only Select Repositories” → <b>EpsonPM</b>, Repository Permissions → <b>Contents: Read And Write</b>. Send that token once to each technician (e.g. WhatsApp); each person pastes it in this box on their own device. Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost. Without a token, the manual <b>Send My Visits</b> / <b>Import Technician Visits</b> Buttons Above Still Work As Fallback. With A Token Saved On This Device, <b>Save To Database</b> publishes machines and visits directly — any technician can do it, no super admin needed.` : `<b>Token:</b> Paste The Token Your Super Admin Sent You And Tap <b>Save Token</b> — Once Only. After That, Your Visits Sync Automatically And You Do Not Need To Send Files. Keep The Token Private And Do Not Share It With Anyone. Changed Phone? Paste It Again On The New Phone, Or Ask The Super Admin For A Fresh One. Without A Token, <b>Send My Visits To Super Admin</b> above still works as the manual fallback.`}</p></section>`;
 }
 function printersCard() {
   const companies = [...new Set(data.machines.map(m => m.customer))].sort((a, b) => a.localeCompare(b));
@@ -739,7 +754,7 @@ function printersCard() {
     <div class="field"><label for="f_pprinter">Printer</label><select id="f_pprinter" name="pprinter">${first.map(opt).join('') || '<option value="">No Printers For This Company</option>'}</select></div>
   </div>
   <div class="actions after"><button type="button" class="button" id="editPrinterBtn" data-act="editMachine" data-k="${first.length ? e(first[0].id) : ''}"${first.length ? '' : ' disabled'}>Edit Printer</button></div>
-  <p class="help after">Moving A Printer To A New Region? Edit It And Set Its <b>Region</b> To The State (e.g. Kedah, Sabah, Sarawak) — The Area Follows Automatically. Afterwards Tap <b>Save To GitHub</b> Below So Every Device Gets The Change.</p></section>`;
+  <p class="help after">Moving A Printer To A New Region? Edit It And Set Its <b>Region</b> To The State (e.g. Kedah, Sabah, Sarawak) — The Area Follows Automatically. Afterwards Tap <b>Save To Database</b> Below So Every Device Gets The Change.</p></section>`;
 }
 function refreshPrinterOptions() {
   const co = $('#f_pco'), sel = $('#f_pprinter'), btn = $('#editPrinterBtn');
@@ -750,7 +765,7 @@ function refreshPrinterOptions() {
 }
 function settings() {
   hero('Settings', `Signed In As ${e(me.name)}`);
-  if (!isAdmin()) return syncCard();   // technicians: add the sync token and sync only — no backup, printed forms or plan settings
+  if (!isAdmin()) return syncCard() + publishCard();   // technicians: sync, the save button and the token — no backup, printed forms, users or plan settings
   return `<div class="bar"><div><strong>Back Up Your Records</strong><small>Everything Is Saved In This Browser On This Device Only. Use A Backup To Move To Another Computer Or Phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download Backup</button><button class="button secondary" data-act="restore">Restore A Backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose Workbook</button>')}</div></div>
   ${usersCard() + databaseCard() + printersCard() + logoCard() + syncCard() + publishCard()}`;
 }
@@ -853,12 +868,14 @@ const act = {
   excel() { download(`PM schedule ${now}.xlsx`, window.XLSXWriter.workbook(excelSheets()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('Excel File Downloaded'); },
   backup() { download(`Epson PM backup ${now}.json`, [JSON.stringify(data)], 'application/json'); toast('Backup Downloaded'); },
   syncNow() { syncNow(); },
+  /* Header button: publish this device's records to the shared database. */
+  saveDatabase() { if (!unlocked) return; toast('Saving To The Database…'); lockFile(); },
   async exportVisits() {
     let jobs = P.visitJobs(data), deleted = data.tombstones || [];
     if (!jobs.length && !deleted.length) return toast('No Saved Visits To Send Yet');
     try {
       if (!data.settings.syncKey && /^https?:/.test(location.protocol)) { await syncNow(); jobs = P.visitJobs(data); deleted = data.tombstones || []; }
-      if (!data.settings.syncKey) return await ask('One More Step First', `<p>This Device Does Not Have The Shared Sync Key Yet, So The Visits File Cannot Be Locked For The Super Admin.</p><p><b>Super Admin:</b> Sign In On Your Own Device, Open Settings, Tap <b>Save To GitHub → 1. Download Locked File</b>, then upload it to GitHub with step 2. When it is published, the technician reopens this site and taps Send again. The super admin never needs to sign in on the technician'S Device.</p>`, 'Got it', { Cancel: 'Close' });
+      if (!data.settings.syncKey) return await ask('One More Step First', `<p>This Device Does Not Have The Shared Sync Key Yet, So The Visits File Cannot Be Locked For The Super Admin.</p><p><b>Super Admin:</b> Sign In On Your Own Device, Open Settings, Tap <b>Save To Database → 1. Download Locked File</b>, then upload it to GitHub with step 2. When it is published, the technician reopens this site and taps Send again. The super admin never needs to sign in on the technician'S Device.</p>`, 'Got it', { Cancel: 'Close' });
       const payload = await window.LOCK.enc(data.settings.syncKey, { jobs, deleted });
       const text = JSON.stringify({ format: 'epson-pm-visits-1', exportedAt: new Date().toISOString(), from: me ? me.name : '', payload }, null, 1);
       const name = `Epson PM visits ${now}.json`;
@@ -881,9 +898,9 @@ const act = {
     cv.width = Math.max(1, Math.round(img.naturalWidth * scale)); cv.height = Math.max(1, Math.round(img.naturalHeight * scale));
     const cx = cv.getContext('2d'); cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
     URL.revokeObjectURL(url);
-    data.settings.logo = cv.toDataURL('image/jpeg', .82); save(); render(); toast('Logo Saved. Tap Save To GitHub So Every Device Gets It');
+    data.settings.logo = cv.toDataURL('image/jpeg', .82); save(); render(); toast('Logo Saved. Tap Save To Database So Every Device Gets It');
   } catch { toast('Could Not Use That Image. Try A JPG Or PNG File'); } }); },
-  clearLogo() { data.settings.logo = ''; save(); render(); toast('Logo Removed. Tap Save To GitHub So Every Device Updates'); },
+  clearLogo() { data.settings.logo = ''; save(); render(); toast('Logo Removed. Tap Save To Database So Every Device Updates'); },
   importVisits() { pickFile('.json,application/json', async file => {
     let f; try { f = JSON.parse(await file.text()); } catch { /* handled below */ }
     if (!f || f.format !== 'epson-pm-visits-1' || !f.payload) return toast('This Is Not A Technician Visits File');
@@ -891,7 +908,7 @@ const act = {
     if (!data.settings.syncKey) return toast('Tap Sync Now First, Then Import Again');
     let p; try { p = await window.LOCK.dec(data.settings.syncKey, f.payload); } catch { return toast('Could Not Open This Visits File. It May Be From A Different Database Version'); }
     const jobs = Array.isArray(p.jobs) ? p.jobs : [], deleted = Array.isArray(p.deleted) ? p.deleted : [], unknown = jobs.filter(j => !mach(j.machineId)).length;
-    if (!await ask('Import Technician Visits?', `<p>${plural(jobs.length, 'Visit')} From ${e(f.from || 'A Technician')}${f.exportedAt ? `, Sent ${savedDay(f.exportedAt)}` : ''} Will Be Merged Into This Device. Newer Copies Win.${unknown ? `<br>${plural(unknown, 'Visit')} For Machines Not In This Database Will Be Skipped.` : ''}${deleted.length ? `<br>${plural(deleted.length, 'Deleted Visit')} Will Also Be Applied.` : ''}</p><p>After Importing, Use Save To GitHub So Every Device Gets Them.</p>`, 'Import visits')) return;
+    if (!await ask('Import Technician Visits?', `<p>${plural(jobs.length, 'Visit')} From ${e(f.from || 'A Technician')}${f.exportedAt ? `, Sent ${savedDay(f.exportedAt)}` : ''} Will Be Merged Into This Device. Newer Copies Win.${unknown ? `<br>${plural(unknown, 'Visit')} For Machines Not In This Database Will Be Skipped.` : ''}${deleted.length ? `<br>${plural(deleted.length, 'Deleted Visit')} Will Also Be Applied.` : ''}</p><p>After Importing, Use Save To Database So Every Device Gets Them.</p>`, 'Import visits')) return;
     const r = P.mergeVisits(data, jobs, deleted);
     P.plan(data, now, { keepOpen: true }); P.checkPending(data, master); save(); maybeSyncVisits(); render();
     toast(`Visits synced: ${r.added} new, ${r.updated} updated, ${r.removed} removed`);
@@ -945,7 +962,7 @@ const act = {
   addUser() { userDialog(); }, editUser(k) { userDialog(k); }, newPw() { const f = $('#f_newpw'); f.value = window.LOCK.newPassword(); f.select(); },
   async dropUser(k) {
     const u = team.users.find(x => x.id === k);
-    if (!await ask(`Remove ${u.name}?`, '<p>After You Save To GitHub, This Password No Longer Opens The Site. Machines And Visits Already On Their Device Stay In That Browser.</p>', 'Remove User', { danger: true })) return;
+    if (!await ask(`Remove ${u.name}?`, '<p>After You Save To Database, This Password No Longer Opens The Site. Machines And Visits Already On Their Device Stay In That Browser.</p>', 'Remove User', { danger: true })) return;
     await saveTeam(team.users.filter(x => x.id !== k)); render(); toast('User Removed');
   },
   addMachine() { machineDialog(); }, editMachine(k) { machineDialog(mach(k)); }, addConsumable(k) { consumableDialog(mach(k)); },

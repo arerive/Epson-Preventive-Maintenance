@@ -42,6 +42,13 @@ async function seal(content, team, saved = new Date().toISOString()) {
     vault: await enc(team.adminKey, Object.fromEntries(team.users.map(u => [u.id, u.key]))),
     data: await enc(dataKey, { ...content, team: { changed: team.changed, users: list } }) };
 }
+/* Re-publishes with the same data key, so any signed-in device can save without another user's
+   password and without the super admin's vault. The data key does not change, so a user removed
+   later can still open versions published before the next super admin save. */
+async function republish(box, content, dataKey, saved = new Date().toISOString()) {
+  const key = typeof dataKey === 'string' ? await load(dataKey) : dataKey;
+  return { format: FORMAT, saved, rounds: box.rounds, salt: box.salt, users: box.users, vault: box.vault, data: await enc(key, content) };
+}
 /* Builds the open result for one user entry. It also carries the user key and data key for this session only,
    so the app can open a newer published database ("sync now") without asking for the password again. */
 async function opened(box, u, userKey, payload) {
@@ -66,6 +73,6 @@ async function openKey(box, key) {
   for (const u of box.users) { let payload; try { payload = await dec(key, u.key); } catch { continue; } return opened(box, u, key, payload); }
   return undefined;
 }
-const api = { FORMAT, newTeam, newPassword, newKey: () => random(32), setPassword, owner, seal, open, openKey, enc, dec, ready: () => !!subtle() };
+const api = { FORMAT, newTeam, newPassword, newKey: () => random(32), setPassword, owner, seal, republish, open, openKey, enc, dec, ready: () => !!subtle() };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LOCK = api;
 })(typeof window !== 'undefined' ? window : globalThis);

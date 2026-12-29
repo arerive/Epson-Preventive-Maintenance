@@ -5,7 +5,7 @@ Record service visits for Epson office printers, plan 12 months of preventive ma
 - **Dashboard** (main page): PM completed this calendar year (using the actual completion date), with the progress fraction using loaded active assets as its denominator, plus machines by model, warranty, missing details and the latest visits.
 - **Record visit**: pick an asset (use the **Filter by model** dropdown to narrow the asset list by printer model), fill in the maintenance checklist and submit. Saved visits are listed below the form.
 - **Machines**: warranty and contacts. Machines are **view only** for a plain technician: a super admin, a **Sub Admin**, or a technician with **Can Edit Machines** ticked can add, edit and remove machines, consumables and replacement history. Open a machine to edit its asset details, including **Sales Person** (Jimmy, Keen, Nazrul, Razef, TY or SE). The edit dialog does not contain consumable ink or maintenance-box fields; use **Add Replacement** in the consumables card to record new dates and quantities for black, cyan, magenta and yellow ink or the maintenance box, without deleting earlier history. The compact multi-select lets one date apply to several consumables, with a quantity for each selected item. Each ink option has its own small **Standard Cap** checkbox; it is ink-spec metadata, not a sixth consumable, and is included in the Excel **Ink Records** sheet. Replacement rows have edit/delete icons: edit changes that record in place, while delete permanently removes only that row and keeps the other replacement history. The **Current Consumable** card shows only the latest current values. The existing consumables card shows previous replacement records only, with a fixed-height inner scroll area. Local Add Replacement, edit and single-row delete actions refresh both cards immediately. Current values and replacement history are included in the shared database. Excel keeps current values in the **Machines** sheet and lists every replacement in the **Ink Records** sheet.
-- **Linked ink records**: the shared database also contains an `inkRecords` collection. Each record has its own `id`, the existing machine primary key as `machineId` (the serial number), the consumable `item`, `date`, `quantity`, and save/deletion metadata. Ink records can also carry the boolean `standardCap` ink-spec flag; Maintenance Box records do not. Permanent single-row deletions are tracked in `deletedInkRecords` tombstones so older synced copies cannot restore them. A machine can have multiple ink records with different dates, including repeated entries with the same values. Existing embedded consumable history is migrated into this collection automatically; the next **Save to GitHub** writes it into the locked database.
+- **Linked ink records**: the shared database also contains an `inkRecords` collection. Each record has its own `id`, the existing machine primary key as `machineId` (the serial number), the consumable `item`, `date`, `quantity`, and save/deletion metadata. Ink records can also carry the boolean `standardCap` ink-spec flag; Maintenance Box records do not. Permanent single-row deletions are tracked in `deletedInkRecords` tombstones so older synced copies cannot restore them. A machine can have multiple ink records with different dates, including repeated entries with the same values. Existing embedded consumable history is migrated into this collection automatically; the next **Save to Database** writes it into the locked database.
 - **Settings**: PM intervals, backups and the database file. The Excel export has the full schedule and year plan.
 
 ## Use it
@@ -18,16 +18,16 @@ To import your own Excel file (.xlsx or .csv), open the site and choose **Choose
 
 For one offline file with the locked database inside, run `node build.mjs` and open `private/ArifPM.html`. It asks for the same passwords.
 
-**Sync Now** in the header, on its own row under the tabs, pulls the latest shared database and syncs visits from anywhere in the app. Records are saved in that browser on that device first. To sync between devices, see **Sync between devices** in Settings. Use **Settings > Download backup** often as well.
+**Sync Now** and **Save to Database** sit in the header, on their own row under the tabs: Sync Now pulls the latest shared database and syncs visits, Save to Database publishes the records on this device so every device gets them. Records are saved in that browser on that device first. To sync between devices, see **Sync between devices** in Settings. Use **Settings > Download backup** often as well.
 
 ## Users and page access
 
 - **Super admin**: opens every page, adds and changes machines, manages users and saves to GitHub.
 - **Technician**: opens only the pages the super admin chose. Machines are view only, and Settings shows only backup and printed forms.
-- **Sub Admin**: the same pages and the same limits as a technician, plus machine editing automatically - no **Can Edit Machines** tick needed. The Machines page must be one of their pages. They are not a super admin: no user changes, no imports, no **Save to GitHub**.
-- **Technician who can edit machines**: the same as a technician, plus **Can Edit Machines** ticked in **Settings > Users and page access**. They can add, edit and remove machines, consumables and replacement history, but they are still not a super admin: no user changes, no imports and no **Save to GitHub**. Their machine changes are marked *Not On GitHub Yet* and stay on that device until a super admin publishes the shared database.
+- **Sub Admin**: the same pages and the same limits as a technician, plus machine editing automatically - no **Can Edit Machines** tick needed. The Machines page must be one of their pages. They are not a super admin: no user changes and no imports.
+- **Technician who can edit machines**: the same as a technician, plus **Can Edit Machines** ticked in **Settings > Users and page access**. They can add, edit and remove machines, consumables and replacement history, but they are still not a super admin: no user changes and no imports. Their machine changes are marked *Not In The Database Yet* until somebody saves.
 
-In **Settings > Users and page access** a super admin adds users, creates their passwords, chooses **Access** (Technician, Sub Admin or Super Admin), chooses their pages, ticks **Can Edit Machines** for a plain technician who must maintain the machine records, or removes them. The Machines Page must be ticked too. Changes start working after **Save to GitHub**.
+In **Settings > Users and page access** a super admin adds users, creates their passwords, chooses **Access** (Technician, Sub Admin or Super Admin), chooses their pages, ticks **Can Edit Machines** for a plain technician who must maintain the machine records, or removes them. The Machines Page must be ticked too. Changes start working after **Save to Database**.
 
 Page access controls what the site shows. It is not strong protection against a technician with programming skills: every user's password opens the same database. Give a password only to people who may see the customer list.
 
@@ -41,17 +41,19 @@ There is no server, so sync uses files in this repo. Visits can sync **automatic
 
 1. **One-time token setup:** the super admin creates a fine-grained GitHub token for only this repository with **Contents: Read and write** (GitHub → Settings → Developer settings → Fine-grained tokens) and sends it once to each technician. Each person pastes it once in **Settings → Sync between devices → GitHub auto-sync token** on their device (it is stored locked with the database sync key). Anyone holding this token can read/write this repo's data files, so share it only with technicians and revoke it in GitHub if a phone is lost.
 2. **Visits auto-sync:** every device merges its visits with the encrypted month files in `data/visits/` and writes back what changed — on sign-in, right after recording a visit, and with **Sync now**. Two devices writing at the same time retry against the fresh copy, so no visit is lost. The super admin's device does the same, so technician visits appear there without any upload by hand.
-3. **Machines, plan and users** still come from `data/database.json`, which only the super admin changes. With a token saved on the super admin's device, **Save to GitHub** uploads it directly; without one, use the download-and-upload fallback as before. Every device loads a newer database on open or with **Sync now** (no password re-entry).
+3. **Machines, plan and users** live in `data/database.json`. **Any signed-in user** can publish it with **Save to Database** — in the header beside **Sync Now**, or in Settings — as long as a token is saved on that device; without a token the download-and-upload fallback applies. Every device loads a newer database on open or with **Sync now** (no password re-entry).
 
-Without a token, the manual fallback still works: a technician taps **Send my visits to super admin** and sends the downloaded encrypted visits file; the super admin chooses **Import technician visits**, then **Save to GitHub**. Visits merge by machine and date (the newer copy wins, deletions included).
+Without a token, the manual fallback still works: a technician taps **Send my visits to super admin** and sends the downloaded encrypted visits file; the super admin chooses **Import technician visits**, then **Save to Database**. Visits merge by machine and date (the newer copy wins, deletions included).
 
-All visit files are locked with a sync key kept inside the database, so only people who can open the database can read them. The first time with this version, the super admin must **Save to GitHub** once so the database contains a sync key.
+All visit files are locked with a sync key kept inside the database, so only people who can open the database can read them. The first time with this version, somebody must **Save to Database** once so the database contains a sync key.
 
-Each password opens a personal key, which opens the data key (`src/lock.js`). The data key changes at every save, so a removed user cannot open later versions. Older versions in the Git history still open with the passwords of that time.
+Each password opens a personal key, which opens the data key (`src/lock.js`). A **super admin save** mints a new data key and re-wraps every user key, so a removed user cannot open later versions. Older versions in the Git history still open with the passwords of that time.
+
+A **technician save** works differently: the app re-publishes the database with the data key that device already has open (`LOCK.republish`), which is why no super admin and no other password is needed. The catch: that save does **not** rotate the data key, so a user removed later can still open versions published before the next super admin save. Use a super admin save after removing somebody.
 
 To update it, either:
 
-- on the site, sign in as super admin, make the changes in **Settings**, then **Save to GitHub** — directly if a sync token is saved on that device (see above), otherwise download the locked file and upload it to `data/`, or
+- on the site, sign in (any user), make the changes, then **Save to Database** — directly if a sync token is saved on that device (see above), otherwise download the locked file and upload it to `data/`, or
 - put the list in `private/machines.csv` and run `node save-database.mjs`. It needs the super admin password in `private/password.txt`.
 
 `private/` is git-ignored. Do not commit that folder, backups or exported Excel files: they hold customer names, phone numbers and serial numbers, and Epson printers can use the serial number as the default administrator password.
@@ -72,7 +74,7 @@ To update it, either:
 
 ## Publishing
 
-GitHub Pages serves this repository at https://arerive.github.io/EpsonPM/. `.github/workflows/deploy-pages.yml` publishes the repository root on every push to `main` (including a **Save to GitHub** from the app).
+GitHub Pages serves this repository at https://arerive.github.io/EpsonPM/. `.github/workflows/deploy-pages.yml` publishes the repository root on every push to `main` (including a **Save to Database** from the app).
 
 If the address shows **404**, Pages has been switched off for this repository. Turn it back on once: repository **Settings → Pages → Build and deployment → Source: GitHub Actions**, then run **Actions → Deploy site to Pages → Run workflow**. Only the repository owner can change that setting; a GitHub app token cannot.
 
