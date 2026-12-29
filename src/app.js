@@ -322,13 +322,13 @@ async function userDialog(id) {
 // ---------- Dashboard (home page) ----------
 const recordRow = (href, title, sub, pill) => `<a class="record" href="${e(href)}"><span><strong>${title}</strong><small>${sub}</small></span>${pill}</a>`;
 function dashboard() {
-  const all = pool('all'), y = Math.floor(firstMonth() / 12), info = pool('info'), last = saved().slice(0, 5);
-  const inYear = data.jobs.filter(j => !j.extra && j.status !== 'skipped' && +j.date.slice(0, 4) === y && mach(j.machineId)), done = inYear.filter(P.isDone).length, pct = inYear.length ? Math.round(done / inYear.length * 100) : 0;
+  const all = pool('all'), y = +now.slice(0, 4), info = pool('info'), last = saved().slice(0, 5);
+  const { done, total, pct } = P.yearProgress(data, y);
   const byModel = Object.entries(all.reduce((a, m) => (a[m.model] = (a[m.model] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]), most = byModel[0] ? byModel[0][1] : 1;
   const war = [['active', 'Active'], ['soon', 'Ending In 90 Days'], ['expired', 'Expired'], ['unknown', 'No Date']].map(([k, l]) => [k, l, all.filter(m => P.warranty(m, now).key === k).length]).filter(x => x[2]);
   hero('Dashboard', `${P.fmtDay(now)} · Signed In As ${e(me.name)}`);
   return `<div class="bar"><div><strong>${plural(all.length, 'Asset')} Loaded</strong><small>Synced With The Shared Database${data.dbSaved ? ` · ${savedDay(data.dbSaved)}` : ''}.</small></div><div class="bar-actions"><button class="button secondary" data-act="syncNow">Sync Now</button><button class="button secondary" data-act="excel">Export To Excel</button><a class="button" href="#/record">Record Visit</a></div></div>
-  <section class="card progress"><div class="card-head"><h2>PM Completed In ${y}</h2><span class="help">${pct}% Of The Year Plan</span></div><b>${done}<em> / ${inYear.length}</em></b><div class="track" aria-hidden="true"><i style="width:${pct}%"></i></div></section>
+  <section class="card progress"><div class="card-head"><h2>PM Completed In ${y}</h2><span class="help">${pct}% Of The Year Plan</span></div><b>${done}<em> / ${total}</em></b><div class="track" aria-hidden="true"><i style="width:${pct}%"></i></div></section>
   <div class="halves"><section class="card"><div class="card-head"><h2>Machines By Model</h2><a class="small" href="#/machines/all">All Machines</a></div><dl class="bars">${byModel.map(([m, n]) => `<div><dt>${e(m)}</dt><dd><i style="width:${(n / most * 100).toFixed(1)}%"></i></dd><dd>${n}</dd></div>`).join('')}</dl></section>
   <div class="stack"><section class="card"><div class="card-head"><h2>Warranty</h2></div><div class="split" aria-hidden="true">${war.map(([k, , n]) => `<i class="${k}" style="flex:${n}"></i>`).join('')}</div>${war.map(([k, l, n]) => `<a class="wrow" href="#/machines/${k}"><i class="${k}"></i><span>${l}</span><b>${n}</b></a>`).join('')}</section>
   ${info.length ? `<section class="card"><div class="card-head"><h2>Needs Attention</h2></div>${recordRow('#/machines/info', `${plural(info.length, 'Machine')} With Missing Details`, 'Warranty Date Or Contact Number', '<span class="pill warn">Incomplete</span>')}</section>` : ''}</div></div>
@@ -527,15 +527,20 @@ function machineTable() {
   if (!list.length) return '<div class="empty">No Machines Match. Clear The Search Or Choose Another Filter.</div>';
   return `<div class="scroll"><table class="cards"><thead><tr><th>Customer</th><th>Model</th><th>Contact</th><th>Warranty Until</th></tr></thead><tbody>${list.map(m => { const c = P.parseContacts(m.contact)[0]; return `<tr><td><a href="#/machine/${m.id}">${e(m.customer)}</a><br><span class="muted">${e(m.location)}${m.location !== m.region ? ', ' + e(m.region) : ''}</span></td><td>${e(m.model)}<br><span class="muted">${e(m.serial)}</span></td><td>${c ? `${e(c.name)}<br><span class="muted">${e(c.phone)}</span>` : '<span class="err">Missing</span>'}</td><td data-l="Warranty">${m.expiry ? P.fmtDate(m.expiry) + ' ' : ''}${warrantyPill(m)}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
+const consumableValue = (v, isDate = false) => isDate ? P.fmtDate(v) || '—' : v === '' || v == null ? '—' : typeof v === 'number' ? num(v) : e(v);
+function consumableCard(m) {
+  const rows = P.consumableRows(m);
+  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2><span class="help">Date / Quantity</span></div><div class="scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th></tr></thead><tbody>${rows.map(x => `<tr><td>${e(x.label)}</td><td data-l="Date">${consumableValue(x.date, true)}</td><td data-l="Quantity">${consumableValue(x.quantity)}</td></tr>`).join('')}</tbody></table></div><p class="help after">Use Edit on this machine to add or change these values in the database.</p></section>`;
+}
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
-  const js = jobsOf(id).sort((a, b) => a.date.localeCompare(b.date)), done = js.filter(j => j.status === 'done').sort((a, b) => a.doneOn.localeCompare(b.doneOn));
+  const done = jobsOf(id).filter(j => j.status === 'done').sort((a, b) => a.doneOn.localeCompare(b.doneOn));
   const read = done.filter(j => j.report.pages); let avg = ''; if (read.length > 1) { const a = read[0], b = read.at(-1), d = P.daysBetween(a.doneOn, b.doneOn); if (d > 0) avg = num(Math.round((b.report.pages - a.report.pages) / d * 30.4)); }
-  const miss = P.missingInfo(m), info = P.modelInfo(m.model);
+  const miss = P.missingInfo(m);
   hero(`${m.customer}, ${m.location}`, `${back('#/machines', 'Machines')} · ${e(m.model)} · ${e(m.serial)}`);
-  return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details Complete'}</strong><small>PM Every ${plural(P.intervalOf(m, data.settings), 'Month')}</small></div><div class="bar-actions">${m.retired ? adminOnly(`<button class="button secondary" data-act="unretire" data-k="${id}">Return To Schedule</button>`) : `<a class="button" href="#/record/${id}">Record Visit</a>`}${adminOnly(`<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}`)}</div></div>
-  <section class="card"><h2 class="section-title">Asset Details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Contact', e(m.contact)], ['Warranty Start', P.fmtDate(m.start)], ['Warranty Expiry', `${P.fmtDate(m.expiry) || 'No Date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty Page Limit', num(m.pageLimit)], read.length && ['Last Page Counter', num(read.at(-1).report.pages)], avg && ['Average Pages A Month', avg], info.box && ['Maintenance Box Code', info.box], info.rollers && ['Paper Feed Roller Codes', info.rollers, true]], 'three')}</section>
-  <section class="card"><h2 class="section-title">PM Dates</h2>${js.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Planned</th><th>Status</th><th>Completed</th><th>Page Counter</th><th>Technician</th></tr></thead><tbody>${js.map(j => { const d = j.status === 'done', l = e(encodeURIComponent(j.id)); return `<tr><td><a href="${j.status === 'open' ? e(visitLink({ key: j.date + '|' + P.siteKey(m) })) : '#/job/' + l}">${P.fmtDay(j.date)}</a></td><td>${jobPill(j)}</td><td${d ? ' data-l="Completed"' : ''}>${d ? P.fmtDate(j.doneOn) : ''}</td><td${d ? ' data-l="Page Counter"' : ''}>${d ? num(j.report.pages) || 'Not recorded' : ''}</td><td>${d ? e(j.report.tech) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No PM Dates.</div>'}</section>`;
+  return `<div class="bar"><div><strong>${miss.length ? `Missing: ${miss.join(', ')}` : 'Details Complete'}</strong></div><div class="bar-actions">${m.retired ? adminOnly(`<button class="button secondary" data-act="unretire" data-k="${id}">Return To Schedule</button>`) : `<a class="button" href="#/record/${id}">Record Visit</a>`}${adminOnly(`<button class="button secondary" data-act="editMachine" data-k="${id}">Edit</button>${m.retired ? '' : `<button class="button danger" data-act="retire" data-k="${id}">Remove</button>`}`)}</div></div>
+  <section class="card"><h2 class="section-title">Asset Details</h2>${facts([['Region', e(m.region)], ['Area', e(m.area)], ['Contact', e(m.contact)], ['Warranty Start', P.fmtDate(m.start)], ['Warranty Expiry', `${P.fmtDate(m.expiry) || 'No Date'} ${warrantyPill(m)}`], m.pageLimit && ['Warranty Page Limit', num(m.pageLimit)], read.length && ['Last Page Counter', num(read.at(-1).report.pages)], avg && ['Average Pages A Month', avg]], 'three')}</section>
+  ${consumableCard(m)}`;
 }
 const cleanSerial = s => s.toUpperCase().replace(/\s/g, '');
 /* Marks a record as not on GitHub yet. */
@@ -549,6 +554,20 @@ function pendingVisits() {
   (data.tombstones || []).forEach(t => { const r = inDb.get(t.id); if (r && (!r.savedAt || t.at > r.savedAt)) ids.add(t.id); });
   return ids.size;
 }
+function consumableFields(m) {
+  const rows = P.consumableRows(m);
+  return `<fieldset class="full"><legend>Consumable Ink And Maintenance Box</legend><p class="help">Optional. Enter a date and quantity for each item, or leave both blank.</p><div class="fields after">${rows.flatMap(x => [
+    field(`${x.label} Date`, x.key + 'Date', x.date, `type="date" min="${minDate}" max="${maxDate}"`),
+    field(`${x.label} Quantity`, x.key + 'Quantity', x.quantity, 'type="number" min="0" step="any" inputmode="decimal"'),
+  ]).join('')}</div></fieldset>`;
+}
+function consumableFormError(v) {
+  const bad = P.CONSUMABLE_ITEMS.find(({ key }) => {
+    const q = String(v[key + 'Quantity'] ?? '').trim();
+    return q && (!Number.isFinite(Number(q)) || Number(q) < 0);
+  });
+  return bad ? `${bad.label} Quantity Must Be Zero Or A Positive Number.` : '';
+}
 async function machineDialog(m) {
   const isNew = !m; m = m || { customer: '', region: '', location: '', model: '', serial: '', start: '', expiry: '', contact: '' };
   const contacts = P.parseContacts(m.contact || ''), c0 = contacts[0] || { name: (m.contact || '').trim(), phone: '' };
@@ -561,15 +580,24 @@ async function machineDialog(m) {
     ${field('Contact Name', 'contactName', c0.name)}${field('Contact Number', 'contactNumber', c0.phone, 'placeholder="0123456789"')}
     ${field('Warranty Start', 'start', m.start, `type="date" min="${minDate}" max="${maxDate}"`)}${field('Warranty End', 'expiry', m.expiry, `type="date" min="${minDate}" max="${maxDate}"`)}
     ${field('Area', 'area', '')}
+    ${consumableFields(m)}
 </div>`, isNew ? 'Add record' : 'Save', {
-    check: v => !v.customer.trim() || !v.model.trim() || !v.serial.trim() ? 'Customer, Model And Serial Number Are Required.' : isNew && !/^[A-Z0-9-]+$/.test(cleanSerial(v.serial)) ? 'Use Only Letters, Numbers And Dashes In The Serial Number.' : isNew && mach(cleanSerial(v.serial)) ? `This Serial Number Is Already In The Database (${mach(cleanSerial(v.serial)).customer}).` : v.start && v.expiry && v.expiry < v.start ? 'Warranty End Is Before Warranty Start.' : '' });
+    check: v => {
+      if (!v.customer.trim() || !v.model.trim() || !v.serial.trim()) return 'Customer, Model And Serial Number Are Required.';
+      if (isNew && !/^[A-Z0-9-]+$/.test(cleanSerial(v.serial))) return 'Use Only Letters, Numbers And Dashes In The Serial Number.';
+      if (isNew && mach(cleanSerial(v.serial))) return `This Serial Number Is Already In The Database (${mach(cleanSerial(v.serial)).customer}).`;
+      if (v.start && v.expiry && v.expiry < v.start) return 'Warranty End Is Before Warranty Start.';
+      return consumableFormError(v);
+    } });
   if (!v) return;
   Object.keys(v).forEach(k => { v[k] = v[k].trim(); });
+  const consumables = P.consumablesFromValues(v);
+  P.CONSUMABLE_ITEMS.forEach(({ key }) => { delete v[key + 'Date']; delete v[key + 'Quantity']; });
   const extras = contacts.slice(1).map(c => c.name && c.phone ? `${c.name} | ${c.phone}` : c.name || c.phone);
   v.contact = [v.contactNumber ? (v.contactName ? `${v.contactName} | ${v.contactNumber}` : v.contactNumber) : v.contactName, ...extras].filter(Boolean).join(' / ');
   delete v.contactName; delete v.contactNumber;
   const serial = isNew ? cleanSerial(v.serial) : m.serial, loc = P.locate(v.region, v.location), same = !isNew && v.region === m.region && v.location === m.location;
-  const out = { ...m, ...v, model: v.model.toUpperCase(), serial, id: isNew ? serial : m.id, ...(isNew && { no: P.nextNo(data) }), site: same ? m.site : loc.site, area: v.area || (same ? m.area : loc.area) };
+  const out = { ...m, ...v, consumables, model: v.model.toUpperCase(), serial, id: isNew ? serial : m.id, ...(isNew && { no: P.nextNo(data) }), site: same ? m.site : loc.site, area: v.area || (same ? m.area : loc.area) };
   const changed = isNew || out.area !== m.area || String(out.interval || '') !== String(m.interval || '') || out.model !== m.model;
   if (isNew) { data.machines.push(out); data.pending[serial] = 'new'; } else { touch(m.id); if (changed) data.jobs = data.jobs.filter(j => j.machineId !== m.id || j.status !== 'open' || j.date <= now || j.pinned); data.machines[data.machines.findIndex(x => x.id === m.id)] = out; }
   P.plan(data, now, { keepOpen: true }); save(); toast(isNew ? `Record No. ${out.no} added` : 'Record Saved');
@@ -645,7 +673,7 @@ function excelSheets() {
   return [
     { name: 'PM Schedule', cols: [13, 6, 30, 30, 20, 12, 14, 20, 22, 14, 14, 27, 13, 16, 12, ...P.TASKS.map(() => 14), 22, 36], freeze: 0, rows: [['PM Date', 'Day', 'Area', 'Customer', 'Location', 'Model', 'Serial Number', 'Contact', 'Phone', 'Warranty Until', 'Warranty', 'PM Status', 'Completed', 'Technician', 'Page Counter', ...P.TASKS.map(t => t[1]), 'Parts Used', 'Notes'], ...sched] },
     { name: 'Year Plan', cols: [30, 30, 18, 10, ...months.map(() => 10)], freeze: 2, rows: [['Area', 'Customer', 'Site', 'Machines', ...months.map(P.monthLabel)], ...rows.map(r => [r.area, r.customer, r.site, r.n, ...months.map(i => { const c = r.cells[i]; if (!c) return ''; const done = c.every(v => v.jobs.every(P.isDone)); return c.length === 1 ? { d: c[0].date, s: done ? 'shortDone' : 'short' } : { v: c.map(v => P.fmtDate(v.date).slice(0, -5)).join(', '), ...(done && { s: 'done' }) }; })])] },
-    { name: 'Machines', cols: [6, 30, 15, 20, 12, 14, 14, 14, 14, 14, 20, 22, 12, 13, 13, 22], freeze: 0, rows: [['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone', 'PM Every (Months)', 'Last PM', 'Next PM', 'Missing Details'], ...active.map(m => [+m.no || m.no || '', m.customer, m.region, m.location, m.model, m.serial, date(m.start), date(m.expiry), W(m), m.pageLimit || '', ...cts(m), P.intervalOf(m, data.settings), date(lastDone(m.id)?.doneOn), date(nextOpen(m.id)?.date), P.missingInfo(m).join(', ')])] },
+    { name: 'Machines', cols: [6, 30, 15, 20, 12, 14, 14, 14, 14, 14, 20, 22, 12, 13, 13, 22, ...P.CONSUMABLE_ITEMS.flatMap(() => [16, 14])], freeze: 0, rows: [['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone', 'PM Every (Months)', 'Last PM', 'Next PM', 'Missing Details', ...P.CONSUMABLE_ITEMS.flatMap(({ label }) => [`${label} Date`, `${label} Quantity`])], ...active.map(m => [+m.no || m.no || '', m.customer, m.region, m.location, m.model, m.serial, date(m.start), date(m.expiry), W(m), m.pageLimit || '', ...cts(m), P.intervalOf(m, data.settings), date(lastDone(m.id)?.doneOn), date(nextOpen(m.id)?.date), P.missingInfo(m).join(', '), ...P.consumableRows(m).flatMap(x => [x.date ? { d: x.date } : '', x.quantity])])] },
     { name: 'PM Checklist', cols: [60, 10, 10, 14], freeze: 0, rows: [['Task', ...Object.values(P.TASK_RESULT)], ...P.TASKS.map(t => [t[1], '', '', ''])] },
   ];
 }

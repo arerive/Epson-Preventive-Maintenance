@@ -2,9 +2,9 @@
 
 Record service visits for Epson office printers, plan 12 months of preventive maintenance, and export to Excel. It runs in the browser with nothing to install and no server.
 
-- **Dashboard** (main page): PM completed this year, machines by model, warranty, missing details and the latest visits.
+- **Dashboard** (main page): PM completed this calendar year (using the actual completion date), machines by model, warranty, missing details and the latest visits.
 - **Record visit**: pick an asset (use the **Filter by model** dropdown to narrow the asset list by printer model), fill in the maintenance checklist and submit. Saved visits are listed below the form.
-- **Machines**: warranty, contacts and planned PM dates. Open a planned date to call the customer, change the date, skip it or print the form.
+- **Machines**: warranty and contacts. Open a machine to edit its details, or record dates and quantities for black, cyan, magenta and yellow ink and the maintenance box. These consumable values are included in the Excel **Machines** sheet and the shared database.
 - **Settings**: PM intervals, backups and the database file. The Excel export has the full schedule and year plan.
 
 ## Use it

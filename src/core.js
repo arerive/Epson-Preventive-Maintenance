@@ -35,6 +35,23 @@ const MODELS = {
 };
 const modelInfo = m => MODELS[m] || { interval: 6, box: '', rollers: '' };
 
+// ---------- Machine consumables ----------
+/* Each machine can keep a recorded date and quantity for every ink colour and its maintenance box.
+   Legacy machines simply have no consumables object; the rows still show blank fields until edited. */
+const INK_COLOURS = ['black', 'cyan', 'magenta', 'yellow'];
+const CONSUMABLE_ITEMS = [
+  ...INK_COLOURS.map(key => ({ key, label: key[0].toUpperCase() + key.slice(1) + ' Ink' })),
+  { key: 'maintenanceBox', label: 'Maintenance Box' },
+];
+const emptyConsumables = () => ({
+  ink: Object.fromEntries(INK_COLOURS.map(key => [key, { date: '', quantity: '' }])),
+  maintenanceBox: { date: '', quantity: '' },
+});
+const consumableRows = m => CONSUMABLE_ITEMS.map(({ key, label }) => {
+  const item = key === 'maintenanceBox' ? m.consumables && m.consumables.maintenanceBox : m.consumables && m.consumables.ink && m.consumables.ink[key];
+  return { key, label, date: item && item.date ? item.date : '', quantity: item && item.quantity != null ? item.quantity : '' };
+});
+
 // ---------- Visit record ----------
 /* The 6 original tasks plus the ARK IT GLOBAL job-list items that were not already covered
    (exterior cleaning, roller condition, print quality and ink/maintenance-box levels were duplicates). */
@@ -55,6 +72,20 @@ const TASK_RESULT = { done: 'Done', na: 'N/A', issue: 'Issue Found' };
 const RESULTS = { ok: 'Completed - Serviceable', follow: 'Completed - Follow-Up Required', unable: 'Unable To Complete' };
 /* "Unable To Complete" is a visit, but the PM itself is still outstanding. */
 const isDone = j => j.status === 'done' && j.report.result !== 'unable';
+
+/* Dashboard totals must use the date the work was actually completed. A planned job can be done early,
+   and an extra visit can be completed without a planned slot. Include both kinds of job in the year's
+   denominator so the percentage never counts the same job twice or exceeds 100%. */
+function yearProgress(data, year) {
+  const known = new Set(data.machines.map(m => m.id));
+  const jobs = data.jobs.filter(j => known.has(j.machineId) && j.status !== 'skipped');
+  const planned = jobs.filter(j => !j.extra && +j.date.slice(0, 4) === year);
+  const completed = jobs.filter(j => isDone(j) && +String(j.doneOn || '').slice(0, 4) === year);
+  const included = new Map();
+  planned.forEach(j => included.set(j.id, j));
+  completed.forEach(j => included.set(j.id, j));
+  return { done: completed.length, total: included.size, pct: included.size ? Math.round(completed.length / included.size * 100) : 0 };
+}
 
 /* Version 1 used a 19-point checklist. Fold it into the six tasks; the original answers stay in report.checks. */
 const V1 = { exterior: ['outside'], scanner: ['glass', 'adf', 'copy'], paper: ['jam', 'rollers', 'counter', 'cassette', 'duplex'], quality: ['nozzle', 'align'],
@@ -197,6 +228,34 @@ function parseDate(v, order) {
   return a >= 1 && a <= 12 && b >= 1 && b <= new Date(Date.UTC(+x[3], a, 0)).getUTCDate() ? iso : '';
 }
 function parsePageLimit(v) { const x = /([\d.,]+)\s*mil/i.exec(v || ''); return x ? Math.round(parseFloat(x[1].replace(',', '.')) * 1e6) : 0; }
+const consumableQuantity = v => {
+  if (v == null || String(v).trim() === '') return '';
+  const n = Number(v);
+  return Number.isFinite(n) ? n : String(v).trim();
+};
+/* Form and workbook values use the same flat keys: blackDate, blackQuantity, etc. */
+function consumablesFromValues(values = {}) {
+  const out = emptyConsumables();
+  CONSUMABLE_ITEMS.forEach(({ key }) => {
+    const target = key === 'maintenanceBox' ? out.maintenanceBox : out.ink[key];
+    const rawDate = values[key + 'Date'];
+    target.date = rawDate && rawDate.d ? rawDate.d : String(rawDate || '').trim();
+    target.quantity = consumableQuantity(values[key + 'Quantity']);
+  });
+  return out;
+}
+function consumablesFromRow(r, at, col, orders) {
+  const values = {}; let any = false;
+  CONSUMABLE_ITEMS.forEach(({ key }) => {
+    const dateCol = col[key + 'Date'], quantityCol = col[key + 'Quantity'];
+    if (dateCol >= 0 || quantityCol >= 0) any = true;
+    const raw = dateCol >= 0 ? at(r, key + 'Date') : '';
+    const rawDate = raw && raw.d ? raw.d : raw;
+    values[key + 'Date'] = rawDate ? parseDate(rawDate, orders[key]) : '';
+    values[key + 'Quantity'] = quantityCol >= 0 ? at(r, key + 'Quantity') : '';
+  });
+  return any ? consumablesFromValues(values) : null;
+}
 function parseContacts(raw) {
   const out = []; let last = 0; const re = /0\d[\d\- ]{6,11}\d/g; let x;
   while ((x = re.exec(raw || ''))) {
@@ -214,6 +273,10 @@ const HEADERS = {
   no: /^no\.?$/i, customer: /end user|customer|company/i, region: /region|state/i, location: /location|dept|department/i, model: /model/i,
   serial: /serial/i, start: /start/i, expiry: /expir|end date|until/i, contact: /pic|contact|phone/i, phone: /phone/i, limit: /page limit/i,
 };
+CONSUMABLE_ITEMS.forEach(({ key, label }) => {
+  HEADERS[key + 'Date'] = new RegExp('^' + label + '\\s+date$', 'i');
+  HEADERS[key + 'Quantity'] = new RegExp('^' + label + '\\s+quantity$', 'i');
+});
 const machinesFromCSV = text => machinesFromRows(parseCSV(text));
 /* A workbook can have several sheets. Use the one with the most database columns, then the most machines. */
 function machinesFromSheets(sheets) {
@@ -230,17 +293,21 @@ function machinesFromRows(rows) {
   if (col.phone === col.contact) col.phone = -1;
   const missing = ['customer', 'model'].filter(k => col[k] < 0);
   if (missing.length) throw new Error('Missing column: ' + missing.map(k => k === 'customer' ? 'End User' : 'Model').join(', '));
-  const body = rows.slice(h + 1), at = (r, k) => (col[k] < 0 ? '' : r[col[k]] || '');
+  const body = rows.slice(h + 1), at = (r, k) => (col[k] < 0 ? '' : r[col[k]] ?? '');
   const so = dateOrder(body.map(r => at(r, 'start'))), eo = dateOrder(body.map(r => at(r, 'expiry')));
+  const consumableOrders = {};
+  CONSUMABLE_ITEMS.forEach(({ key }) => { consumableOrders[key] = dateOrder(body.map(r => at(r, key + 'Date'))); });
   const seen = new Set(), machines = [], skipped = [];
   body.forEach((r, i) => {
     const serial = at(r, 'serial').toUpperCase().replace(/\s/g, '');
     if (!serial || !at(r, 'customer') || seen.has(serial)) { skipped.push({ row: h + i + 2, why: serial ? (seen.has(serial) ? 'Serial Number Repeated' : 'No Customer') : 'No Serial Number' }); return; }
     seen.add(serial);
     const region = at(r, 'region'), location = at(r, 'location');
+    const consumables = consumablesFromRow(r, at, col, consumableOrders);
     machines.push({ id: serial, no: at(r, 'no'), customer: at(r, 'customer'), region, location, ...locate(region, location),
       model: at(r, 'model').toUpperCase(), serial, start: parseDate(at(r, 'start'), so), expiry: parseDate(at(r, 'expiry'), eo),
-      pageLimit: parsePageLimit(at(r, 'expiry')) || +at(r, 'limit') || 0, contact: withPhones(at(r, 'contact'), at(r, 'phone')) });
+      pageLimit: parsePageLimit(at(r, 'expiry')) || +at(r, 'limit') || 0, contact: withPhones(at(r, 'contact'), at(r, 'phone')),
+      ...(consumables ? { consumables } : {}) });
   });
   return { machines, skipped, columns: Object.values(col).filter(i => i >= 0).length };
 }
@@ -381,8 +448,11 @@ function mergeVisits(data, incoming = [], deleted = []) {
   data.jobs.sort((a, b) => a.date.localeCompare(b.date));
   return { added, updated, removed, ignored };
 }
-const DB_FIELDS = ['no', 'customer', 'region', 'location', 'site', 'area', 'model', 'serial', 'start', 'expiry', 'pageLimit', 'contact', 'interval', 'retired'];
-const sameRecord = (a, b) => DB_FIELDS.every(k => String(a[k] || '') === String(b[k] || ''));
+const DB_FIELDS = ['no', 'customer', 'region', 'location', 'site', 'area', 'model', 'serial', 'start', 'expiry', 'pageLimit', 'contact', 'interval', 'retired', 'consumables'];
+const recordValue = (v, k) => k === 'consumables'
+  ? JSON.stringify(consumableRows({ consumables: v }).map(x => [x.date, x.quantity]))
+  : String(v || '');
+const sameRecord = (a, b) => DB_FIELDS.every(k => recordValue(a[k], k) === recordValue(b[k], k));
 /* data.pending lists records added ('new') or changed ('edit') here that the shared database does not have yet. */
 function checkPending(data, content) {
   const inDb = new Map(content.machines.map(m => [m.id, m])), was = data.pending; data.pending = {};
@@ -402,7 +472,7 @@ function useShared(data, content, now) {
 }
 const emptyData = () => ({ version: 2, machines: [], jobs: [], drafts: {}, pending: {}, tombstones: [], settings: defaultSettings() });
 
-const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, TASKS, TASK_RESULT, RESULTS, isDone, migrate, recordVisit, AREAS,
+const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, INK_COLOURS, CONSUMABLE_ITEMS, emptyConsumables, consumableRows, consumablesFromValues, TASKS, TASK_RESULT, RESULTS, isDone, yearProgress, migrate, recordVisit, AREAS,
   stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, machinesFromSheets, warranty, missingInfo,
   defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, shared, useShared, checkPending, nextNo, emptyData, visitJobs, mergeVisits };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PM = api;
