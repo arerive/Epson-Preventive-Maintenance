@@ -35,7 +35,8 @@ async function setPassword(team, user, password) {
   return user;
 }
 async function seal(content, team, saved = new Date().toISOString()) {
-  const dataKey = random(32), list = team.users.map(({ id, name, role, pages }) => ({ id, name, role, pages }));
+  // machineEdit: a technician who may change machine records without becoming a super admin.
+  const dataKey = random(32), list = team.users.map(({ id, name, role, pages, machineEdit }) => ({ id, name, role, pages, ...(machineEdit && { machineEdit: true }) }));
   return { format: FORMAT, saved, rounds: ROUNDS, salt: team.salt,
     users: await Promise.all(team.users.map(async u => ({ id: u.id, lock: u.lock, key: await enc(u.key, { dataKey, ...(u.role === 'admin' && { adminKey: team.adminKey }) }) }))),
     vault: await enc(team.adminKey, Object.fromEntries(team.users.map(u => [u.id, u.key]))),
