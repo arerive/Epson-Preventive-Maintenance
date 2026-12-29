@@ -119,7 +119,9 @@ async function unlock(f) {
   if (!db) { await (fetching = fetchBox()); if (box.saved !== was) db = await tryOpen(); }   // the page may have been open since before an update
   if (!db) return err('Incorrect Password.');
   await applyDb(db);
-  unlocked = true; render(); $('#title').focus({ preventScroll: true });
+  unlocked = true;
+  if (deepLink(location.hash)) render(); else go(home());   // sign-in always lands on the role's home page
+  $('#title').focus({ preventScroll: true });
   maybeSyncVisits();
 }
 /* Merge the opened shared database into this device and remember who is signed in. */
@@ -314,6 +316,13 @@ const isAdmin = () => !!team, can = p => isAdmin() || p === 'settings' || me.pag
 /* Machines are view only for a plain technician. A super admin, or a technician marked "can edit machines", may change them. */
 const ROLES = { tech: 'Technician', subadmin: 'Sub Admin', admin: 'Super Admin' };
 const isSubAdmin = () => !!me && me.role === 'subadmin';
+/* Where signing in lands: Dashboard for a super admin or sub admin, the Form for a plain technician.
+   A shared link straight to one machine or visit still wins, so a link keeps working. */
+const deepLink = h => /^#\/(machine|visit|job)\//.test(h || '');
+const home = () => {
+  const want = isAdmin() || isSubAdmin() ? 'dashboard' : 'record';   // technicians start on the form
+  return '#/' + (can(want) ? want : Object.keys(PAGES).find(can) || 'record');
+};
 const canEditMachines = () => isAdmin() || isSubAdmin() || !!(me && me.machineEdit), machineOnly = html => canEditMachines() ? html : '';
 /* User changes that are not in the database yet are kept on this device, locked with the admin key. */
 const TEAM_KEY = 'arifpm-team', teamPending = () => team.changed !== master.team.changed;
