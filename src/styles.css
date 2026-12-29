@@ -124,6 +124,11 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px 
 dialog { border: 0; border-radius: 13px; padding: 22px; width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; color: inherit; }
 dialog::backdrop { background: #0f2636a6; }
 dialog h2 { margin-bottom: 8px; } dialog .fields { margin-top: 14px; } dialog .err { margin-top: 12px; } dialog .actions { margin-top: 18px; justify-content: flex-end; }
+dialog.consumable-dialog { max-height: none; overflow-y: visible; }
+.consumable-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.consumable-option { display: grid; grid-template-columns: minmax(0, 1fr) 82px; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.consumable-option .show { margin-top: 0; min-width: 0; }
+.consumable-option input[type="number"] { padding: 8px; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 11px 17px; border-radius: 8px; max-width: calc(100vw - 32px); visibility: hidden; z-index: 9; }
 #toast.on { visibility: visible; }
 .signbox { border: 1.5px dashed #9aabb6; border-radius: 8px; background: #fff; overflow: hidden; }
@@ -131,7 +136,11 @@ dialog h2 { margin-bottom: 8px; } dialog .fields { margin-top: 14px; } dialog .e
 #print { display: none; }
 
 @media (pointer: coarse) { input, select, textarea, .check select { font-size: 16px; } .check input { width: 21px; height: 21px; } nav a { padding: 10px 11px; } .button { padding-block: 11px; } }
+@media (max-height: 600px) {
+  dialog.consumable-dialog { max-height: calc(100dvh - 24px); overflow-y: auto; }
+}
 @media (max-width: 760px) {
+  .consumable-options { grid-template-columns: 1fr; }
   .top { padding-top: 22px; } nav { margin: 0 -7px; width: calc(100% + 14px); display: grid; grid-template-columns: repeat(4, auto); } nav a { text-align: center; padding-inline: 4px; } .wrap { margin-top: 14px; }
   .halves { grid-template-columns: minmax(0, 1fr); }
   .grid { grid-template-columns: 1fr; } .side { position: static; } .card + .side { margin-top: 0; }

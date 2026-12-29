@@ -58,8 +58,9 @@ const warrantyPill = m => { const w = P.warranty(m, now); return `<span class="p
 let toastT;
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 4000); }
 /* Resolves to the form values, or null when cancelled. */
-function ask(title, body, ok, { danger, check, cancel = 'Cancel' } = {}) {
+function ask(title, body, ok, { danger, check, cancel = 'Cancel', className = '' } = {}) {
   const d = $('#dialog');
+  d.className = className;
   d.innerHTML = `<form method="dialog" novalidate><h2>${e(title)}</h2>${body}<p class="err" role="alert"></p><div class="actions"><button type="button" class="button secondary" data-x>${cancel}</button><button class="button${danger ? ' danger' : ''}" value="ok">${e(ok)}</button></div></form>`;
   d.showModal();
   return new Promise(res => {
@@ -537,7 +538,7 @@ function consumableCard(m, inkRecords) {
     const hasCurrent = !!(x.date || (x.quantity !== '' && x.quantity != null));
     return history.map((r, i) => ({ ...r, current: hasCurrent && i === history.length - 1 })).reverse().map(r => `<tr><td>${e(x.label)}</td><td data-l="Date">${consumableValue(r.date, true)}</td><td data-l="Quantity">${consumableValue(r.quantity)}</td><td data-l="Record">${r.current ? '<span class="pill ok">Current</span>' : r.date || r.quantity !== '' && r.quantity != null ? '<span class="muted">Previous</span>' : '—'}</td></tr>`);
   }).join('');
-  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Add Replacement inserts a new record linked to this machine's serial ID. Earlier dates and quantities remain in history.</p></section>`;
+  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Add Replacement inserts linked records without deleting earlier history. Select multiple consumables to use one date, with a quantity for each.</p></section>`;
 }
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
@@ -604,23 +605,31 @@ async function machineDialog(m) {
 async function consumableDialog(m) {
   if (!m) return;
   const v = await ask('Add Consumable Replacement', `<p class="muted">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</p><div class="fields">
-    <div class="field full"><label for="f_consumableItem">Consumable *</label><select id="f_consumableItem" name="item">${options(P.CONSUMABLE_ITEMS.map(x => [x.key, x.label]))}</select></div>
+    <fieldset class="full"><legend>Consumables *</legend><p class="help">Select one or more. Enter a quantity for each selected item.</p><div class="consumable-options">${P.CONSUMABLE_ITEMS.map(item => `
+      <div class="consumable-option">
+        <label class="show"><input type="checkbox" name="item_${item.key}" value="1"> ${e(item.label)}</label>
+        <input type="number" name="quantity_${item.key}" min="0" step="any" inputmode="decimal" placeholder="Qty" aria-label="${e(item.label)} Quantity">
+      </div>`).join('')}</div></fieldset>
     ${field('Replacement Date *', 'date', '', `type="date" min="${minDate}" max="${maxDate}"`)}
-    ${field('Quantity *', 'quantity', '', 'type="number" min="0" step="any" inputmode="decimal"')}
-  </div><p class="help after">This adds a new entry to the replacement history. It does not overwrite earlier records.</p>`, 'Add Replacement', {
+  </div><p class="help after">One date is used for every selected consumable. Each selected item keeps its own quantity and replacement record.</p>`, 'Add Replacement', {
+    className: 'consumable-dialog',
     check: x => {
+      const selected = P.CONSUMABLE_ITEMS.filter(item => x['item_' + item.key]);
+      if (!selected.length) return 'Select At Least One Consumable.';
       if (!x.date) return 'Choose The Replacement Date.';
-      const q = String(x.quantity ?? '').trim();
-      if (!q) return 'Enter The Quantity.';
-      if (!Number.isFinite(Number(q)) || Number(q) < 0) return 'Quantity Must Be Zero Or A Positive Number.';
+      for (const item of selected) {
+        const q = String(x['quantity_' + item.key] ?? '').trim();
+        if (!q) return `Enter The Quantity For ${item.label}.`;
+        if (!Number.isFinite(Number(q)) || Number(q) < 0) return `${item.label} Quantity Must Be Zero Or A Positive Number.`;
+      }
       return '';
     },
   });
   if (!v) return;
-  const item = P.CONSUMABLE_ITEMS.find(x => x.key === v.item);
-  if (!item) return;
-  P.addInkRecord(data, m, item.key, { date: v.date, quantity: v.quantity });
-  touch(m.id); save(); render(); toast(`${item.label} Replacement Added`);
+  const items = P.CONSUMABLE_ITEMS.filter(item => v['item_' + item.key]);
+  if (!items.length) return;
+  items.forEach(item => P.addInkRecord(data, m, item.key, { date: v.date, quantity: v['quantity_' + item.key] }));
+  touch(m.id); save(); render(); toast(`${items.length} Replacement${items.length === 1 ? '' : 's'} Added`);
 }
 
 // ---------- Settings ----------
