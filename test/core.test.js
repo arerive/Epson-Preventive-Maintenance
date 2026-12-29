@@ -20,6 +20,29 @@ test('reads the database columns, mixed dates and page limits', () => {
   assert.deepEqual(P.parseContacts(m[1].contact), [{ name: 'Tan', phone: '0123334445' }]);
   assert.equal(P.siteKey(m[1]), P.siteKey(m[2]), 'departments share one site');
 });
+test('consumable dates and quantities survive shared database and pending checks', () => {
+  const values = {};
+  P.CONSUMABLE_ITEMS.forEach((item, i) => {
+    values[item.key + 'Date'] = `2026-01-${String(i + 1).padStart(2, '0')}`;
+    values[item.key + 'Quantity'] = String(i * 10);
+  });
+  const consumables = P.consumablesFromValues(values);
+  const rows = P.consumableRows({ consumables });
+  assert.deepEqual(rows.map(x => x.key), ['black', 'cyan', 'magenta', 'yellow', 'maintenanceBox']);
+  rows.forEach((x, i) => {
+    assert.equal(x.date, `2026-01-${String(i + 1).padStart(2, '0')}`);
+    assert.equal(x.quantity, i * 10, x.label);
+  });
+  assert.equal(rows[0].quantity, 0, 'zero is a real quantity');
+
+  const d = make(), id = d.machines[0].id; d.machines[0].consumables = consumables; d.pending[id] = 'edit';
+  const content = JSON.parse(JSON.stringify(P.shared(d)));
+  const fresh = P.emptyData(); P.useShared(fresh, content, NOW);
+  assert.deepEqual(fresh.machines[0].consumables, consumables);
+  P.checkPending(d, content); assert.deepEqual(d.pending, {});
+  d.pending[id] = 'edit'; content.machines[0].consumables.ink.cyan.quantity = 99;
+  P.checkPending(d, content); assert.equal(d.pending[id], 'edit');
+});
 test('day-first columns are detected', () => {
   assert.equal(P.parseDate('5/1/2026', P.dateOrder(['25/1/2026', '5/1/2026'])), '2026-01-05');
   assert.equal(P.parseDate('31/2/2026', 'dmy'), '');
@@ -27,6 +50,21 @@ test('day-first columns are detected', () => {
 test('warranty status', () => {
   const s = x => P.warranty({ expiry: x }, NOW).key;
   assert.deepEqual([s('2026-12-22'), s('2026-12-23'), s('2027-03-23'), s('2027-03-24'), s('')], ['expired', 'soon', 'soon', 'active', 'unknown']);
+});
+test('dashboard counts completed PM by the actual completion year, including early and extra visits', () => {
+  const d = P.emptyData(); d.machines = [{ id: 'M1' }, { id: 'M2' }];
+  const job = (id, machineId, date, status, extra = {}) => ({ id, machineId, date, status, ...extra });
+  d.jobs = [
+    job('open-current', 'M1', '2026-02-01', 'open'),
+    job('early', 'M1', '2027-01-01', 'done', { doneOn: '2026-12-01', report: { result: 'ok' } }),
+    job('extra', 'M2', '2026-12-02', 'done', { extra: true, doneOn: '2026-12-02', report: { result: 'follow' } }),
+    job('late', 'M1', '2026-03-01', 'done', { doneOn: '2027-01-01', report: { result: 'ok' } }),
+    job('unable', 'M2', '2026-04-01', 'done', { doneOn: '2026-04-02', report: { result: 'unable' } }),
+    job('skipped', 'M1', '2026-05-01', 'skipped'),
+    job('unknown-machine', 'NOPE', '2026-06-01', 'done', { doneOn: '2026-06-02', report: { result: 'ok' } }),
+  ];
+  assert.deepEqual(P.yearProgress(d, 2026), { done: 2, total: 5, pct: 40 });
+  assert.deepEqual(P.yearProgress(d, 2027), { done: 1, total: 2, pct: 50 });
 });
 test('12-month plan follows intervals and avoids days off', () => {
   const d = make(), n = id => d.jobs.filter(j => j.machineId === id).length;
@@ -68,6 +106,14 @@ test('reads back its own Excel export format, picking the machine sheet', async 
   const { machines: [m] } = P.machinesFromSheets(await X.read(b));
   assert.deepEqual([m.customer, m.start, m.expiry, m.pageLimit], ['A & B <Co>', '2025-01-10', '2027-01-09', 3e6]);
   assert.deepEqual(P.parseContacts(m.contact).map(c => c.phone), ['0121112222', '01133334444']);
+});
+test('consumable columns round-trip through Excel', async () => {
+  const headers = ['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone', 'PM Every (Months)', 'Last PM', 'Next PM', 'Missing Details', ...P.CONSUMABLE_ITEMS.flatMap(({ label }) => [`${label} Date`, `${label} Quantity`])];
+  const consumableCells = P.CONSUMABLE_ITEMS.flatMap((item, i) => [{ d: `2026-02-${String(i + 1).padStart(2, '0')}` }, i * 10]);
+  const rows = [headers, [1, 'A', 'Selangor', 'Puchong', 'WF-C579R', 'S1', { d: '2025-01-01' }, { d: '2027-01-01' }, 'Active', 0, 'Ali', '0121112222', 6, '', '', '', ...consumableCells]];
+  const b = Buffer.concat(X.workbook([{ name: 'Machines', cols: headers.map(() => 12), rows }]));
+  const { machines: [m] } = P.machinesFromSheets(await X.read(b));
+  assert.deepEqual(P.consumableRows(m).map(x => [x.date, x.quantity]), P.CONSUMABLE_ITEMS.map((item, i) => [`2026-02-${String(i + 1).padStart(2, '0')}`, i * 10]));
 });
 test('old or wrong files give a clear message', async () => { await assert.rejects(X.read(Buffer.from('not a workbook, just some text')), /not an \.xlsx/); });
 const rec = (d, o) => P.recordVisit(d, { machineId: 'S002', doneOn: NOW, stamp: 1, report: { result: 'ok', tasks: {} }, ...o });
