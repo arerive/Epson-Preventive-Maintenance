@@ -5,7 +5,7 @@ name: Deploy site to Pages
 # One-time setup: Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
 on:
   push:
-    branches: [main, arena/dd8a1185-epsonpm]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
