@@ -29,9 +29,13 @@ nav button:hover { color: #fff; background: #ffffff1a; }
 /* Sign Out reads as the way out of the session, so it is red. */
 nav button[data-act="signout"] { color: #ffb3b3; }
 nav button[data-act="signout"]:hover { color: #fff; background: #ff5a5a2e; }
-/* Sync Now and Save To Database sit on the tab line itself, next to Settings. */
-nav button[data-act="syncNow"], nav button[data-act="saveDatabase"] { color: #fff; background: #ffffff1f; border: 1px solid #ffffff3d; border-radius: 999px; padding: 6px 13px; margin-left: 4px; }
-nav button[data-act="syncNow"]:hover, nav button[data-act="saveDatabase"]:hover { background: #ffffff33; border-color: #ffffff66; }
+/* Sync Now and Save To Database sit on the title line, at the right edge. */
+.top-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 24px; flex-wrap: wrap; }
+.top-heading { min-width: 0; }
+.top-actions { display: flex; gap: 8px; align-items: center; margin-left: auto; }
+.top-actions button { font: 650 12.5px/1.35 "Segoe UI", Arial, sans-serif; color: #fff; background: #ffffff1f; border: 1px solid #ffffff3d; border-radius: 999px; padding: 7px 15px; cursor: pointer; white-space: nowrap; }
+.top-actions button:hover { background: #ffffff33; border-color: #ffffff66; }
+.locked .top-actions { display: none; }
 .top :focus-visible { outline-color: #fff; }
 
 /* Layout */
@@ -161,7 +165,7 @@ dialog.consumable-dialog { max-height: none; overflow-y: visible; }
 }
 @media (max-width: 760px) {
   .consumable-options { grid-template-columns: 1fr; }
-  .top { padding-top: 22px; } nav { margin: 0 -7px; width: calc(100% + 14px); display: grid; grid-template-columns: repeat(3, auto); gap: 2px 4px; } nav a, nav button { text-align: center; padding-inline: 4px; } nav button[data-act="syncNow"], nav button[data-act="saveDatabase"] { margin-left: 0; padding-inline: 6px; } .wrap { margin-top: 14px; }
+  .top { padding-top: 22px; } nav { margin: 0 -7px; width: calc(100% + 14px); display: grid; grid-template-columns: repeat(3, auto); gap: 2px 4px; } nav a, nav button { text-align: center; padding-inline: 4px; } .top-head { align-items: flex-start; } .top-actions { width: 100%; margin-left: 0; justify-content: flex-end; } .wrap { margin-top: 14px; }
   .halves { grid-template-columns: minmax(0, 1fr); }
   .grid { grid-template-columns: 1fr; } .side { position: static; } .card + .side { margin-top: 0; }
   .bar { align-items: flex-start; flex-direction: column; }

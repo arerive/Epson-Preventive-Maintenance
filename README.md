@@ -18,7 +18,7 @@ To import your own Excel file (.xlsx or .csv), open the site and choose **Choose
 
 For one offline file with the locked database inside, run `node build.mjs` and open `private/ArifPM.html`. It asks for the same passwords.
 
-**Sync Now** and **Save to Database** sit in the header, on their own row under the tabs: Sync Now pulls the latest shared database and syncs visits, Save to Database publishes the records on this device so every device gets them. Records are saved in that browser on that device first. To sync between devices, see **Sync between devices** in Settings. Use **Settings > Download backup** often as well.
+**Sync Now** and **Save to Database** sit on the header title line, at the right edge: Sync Now pulls the latest shared database and syncs visits, Save to Database publishes the records on this device so every device gets them. Records are saved in that browser on that device first. To sync between devices, see **Sync between devices** in Settings. Use **Settings > Download backup** often as well.
 
 ## Users and page access
 
