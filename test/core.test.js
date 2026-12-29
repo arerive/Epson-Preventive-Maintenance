@@ -338,6 +338,29 @@ test('a technician can be allowed to edit machines without becoming a super admi
   // A plain technician stays view only and the flag does not leak into their entry.
   assert.equal(plain.content.team.users.find(u => u.id === 'yoke').machineEdit, true);
   assert.equal(plain.content.team.users.find(u => u.id === 'techs').machineEdit, undefined);
+  assert.deepEqual([plain.me.role, plain.team], ['tech', undefined]);
+});
+
+test('a sub admin edits machines by role and still cannot manage users', async () => {
+  const t = LOCK.newTeam(); t.changed = 'a';
+  t.users.push(await LOCK.setPassword(t, { id: 'boss', name: 'Boss', role: 'admin', pages: [] }, 'boss-long-password'));
+  t.users.push(await LOCK.setPassword(t, { id: 'sub', name: 'Sub Admin', role: 'subadmin', pages: ['dashboard', 'record', 'machines'] }, 'sub-long-password')) ;
+  const box = copy(await LOCK.seal(P.shared(make()), t));
+  const sub = await LOCK.open(box, 'sub-long-password');
+  assert.deepEqual([sub.me.name, sub.me.role, sub.me.pages], ['Sub Admin', 'subadmin', ['dashboard', 'record', 'machines']]);
+  assert.equal(sub.team, undefined);              // no admin key: no user changes, no Save to GitHub
+  assert.equal(sub.me.machineEdit, undefined);    // the role itself carries the machine editing
+  assert.deepEqual(sub.content.team.users.map(u => u.role), ['admin', 'subadmin']);
+  // A super admin can change the role again; the next save decides what opens.
+  const second = copy(await LOCK.seal(sub.content, { ...t, users: t.users.map(u => u.id === 'sub' ? { ...u, role: 'tech' } : u) }));
+  assert.equal((await LOCK.open(second, 'sub-long-password')).me.role, 'tech');
+});
+
+test('removing the machine flag takes the power away again', async () => {
+  const t = LOCK.newTeam(); t.changed = 'a';
+  t.users.push(await LOCK.setPassword(t, { id: 'boss', name: 'Boss', role: 'admin', pages: [] }, 'boss-long-password'));
+  t.users.push(await LOCK.setPassword(t, { id: 'yoke', name: 'Yoke Keen', role: 'tech', pages: ['machines'], machineEdit: true }, 'yoke-long-password'));
+  const yoke = await LOCK.open(copy(await LOCK.seal(P.shared(make()), t)), 'yoke-long-password');
   // Removing the flag takes the power away again on the next save.
   const second = await LOCK.seal(yoke.content, t.users.length ? { ...t, users: t.users.map(u => u.id === 'yoke' ? { ...u, machineEdit: false } : u) } : t);
   assert.equal((await LOCK.open(copy(second), 'yoke-long-password')).me.machineEdit, undefined);
