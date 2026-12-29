@@ -795,7 +795,7 @@ function refreshPrinterOptions() {
 function settings() {
   hero('Settings', `Signed In As ${e(me.name)}`);
   if (!isAdmin()) return syncCard() + publishCard();   // technicians: sync, the save button and the token — no backup, printed forms, users or plan settings
-  return `<div class="bar"><div><strong>Back Up Your Records</strong><small>Everything Is Saved In This Browser On This Device Only. Use A Backup To Move To Another Computer Or Phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download Backup</button><button class="button secondary" data-act="restore">Restore A Backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose Workbook</button>')}</div></div>
+  return `<div class="bar bar-backup"><div><strong>Back Up Your Records</strong><small>Everything Is Saved In This Browser On This Device Only. Use A Backup To Move To Another Computer Or Phone.</small></div><div class="bar-actions"><button class="button secondary" data-act="backup">Download Backup</button><button class="button secondary" data-act="restore">Restore A Backup</button>${adminOnly('<button class="button secondary" data-act="import">Choose Workbook</button>')}</div></div>
   ${usersCard() + databaseCard() + printersCard() + logoCard() + syncCard() + publishCard()}`;
 }
 function pickFile(accept, cb) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = async () => { if (i.files[0]) cb(i.files[0]); }; i.click(); }

@@ -50,6 +50,20 @@ nav button[data-act="signout"]:hover { color: #fff; background: #ff5a5a2e; }
 .bar strong { display: block; font-size: 14px; } .bar small { color: var(--muted); font-size: 12.5px; }
 .bar-actions, .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .bar-actions select { width: auto; max-width: 100%; }
+/* The backup strip in Settings: the note keeps to two lines and the three actions sit in one
+   tidy row of equal buttons at the right edge, so no button is left alone on a second row. */
+.bar-backup { padding: 16px 20px; gap: 20px; flex-wrap: nowrap; }
+.bar-backup > div:first-child { flex: 1 1 auto; min-width: 0; max-width: 660px; }
+.bar-backup .bar-actions { flex: 0 0 auto; margin-left: auto; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+.bar-backup .bar-actions .button { padding-inline: 16px; }
+/* Once the three buttons and the note cannot share a line, the note goes on top and the buttons
+   spread across the full width; phones stack them one under another. */
+@media (max-width: 1000px) {
+  .bar-backup { flex-direction: column; align-items: stretch; gap: 14px; }
+  .bar-backup > div:first-child { flex: none; max-width: none; }
+  .bar-backup .bar-actions { width: 100%; margin-left: 0; }
+}
+@media (max-width: 560px) { .bar-backup .bar-actions { grid-auto-flow: row; } }
 .notice { background: var(--amber-tint); color: var(--amber); border: 1px solid #f1d5ae; border-radius: 12px; padding: 12px 17px; margin-bottom: 19px; }
 .grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, .8fr); gap: 19px; align-items: start; }
 .card { background: #fff; border: 1px solid var(--line); border-radius: 13px; padding: 22px; box-shadow: 0 5px 18px #1d40500b; min-width: 0; }
