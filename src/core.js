@@ -36,20 +36,49 @@ const MODELS = {
 const modelInfo = m => MODELS[m] || { interval: 6, box: '', rollers: '' };
 
 // ---------- Machine consumables ----------
-/* Each machine can keep a recorded date and quantity for every ink colour and its maintenance box.
-   Legacy machines simply have no consumables object; the rows still show blank fields until edited. */
+/* Current values are kept beside a history array. The last history entry is the current
+   replacement; older entries stay here when a new ink or maintenance box is added. */
+const SALES_PERSONS = ['Jimmy', 'Keen', 'Nazrul', 'Razef', 'TY', 'SE'];
 const INK_COLOURS = ['black', 'cyan', 'magenta', 'yellow'];
 const CONSUMABLE_ITEMS = [
   ...INK_COLOURS.map(key => ({ key, label: key[0].toUpperCase() + key.slice(1) + ' Ink' })),
   { key: 'maintenanceBox', label: 'Maintenance Box' },
 ];
+const emptyConsumable = () => ({ date: '', quantity: '', history: [] });
 const emptyConsumables = () => ({
-  ink: Object.fromEntries(INK_COLOURS.map(key => [key, { date: '', quantity: '' }])),
-  maintenanceBox: { date: '', quantity: '' },
+  ink: Object.fromEntries(INK_COLOURS.map(key => [key, emptyConsumable()])),
+  maintenanceBox: emptyConsumable(),
 });
+const consumableItem = (consumables, key) => key === 'maintenanceBox' ? consumables && consumables.maintenanceBox : consumables && consumables.ink && consumables.ink[key];
+const hasConsumableValue = item => !!(item && (item.date || (item.quantity !== '' && item.quantity != null)));
+const consumableRecord = item => {
+  const rawDate = item && item.date ? (item.date.d || item.date) : '';
+  return { date: String(rawDate || ''), quantity: item && item.quantity != null ? item.quantity : '' };
+};
+const sameConsumable = (a, b) => {
+  const aq = a.quantity == null ? '' : String(a.quantity).trim(), bq = b.quantity == null ? '' : String(b.quantity).trim();
+  const an = Number(aq), bn = Number(bq);
+  const quantity = !aq || !bq ? aq === bq : Number.isFinite(an) && Number.isFinite(bn) ? an === bn : aq === bq;
+  return String(a.date || '') === String(b.date || '') && quantity;
+};
+const consumableHistory = item => {
+  const current = consumableRecord(item);
+  const records = Array.isArray(item && item.history) ? item.history.filter(x => hasConsumableValue(x)).map(consumableRecord) : [];
+  // Legacy records have no history array. Treat their current value as the first record.
+  if (hasConsumableValue(current) && !sameConsumable(records[records.length - 1] || {}, current)) records.push(current);
+  return records;
+};
+const copyConsumables = consumables => {
+  const out = emptyConsumables();
+  CONSUMABLE_ITEMS.forEach(({ key }) => {
+    const item = consumableItem(consumables, key), current = consumableRecord(item), target = key === 'maintenanceBox' ? out.maintenanceBox : out.ink[key];
+    target.date = current.date; target.quantity = current.quantity; target.history = consumableHistory(item);
+  });
+  return out;
+};
 const consumableRows = m => CONSUMABLE_ITEMS.map(({ key, label }) => {
-  const item = key === 'maintenanceBox' ? m.consumables && m.consumables.maintenanceBox : m.consumables && m.consumables.ink && m.consumables.ink[key];
-  return { key, label, date: item && item.date ? item.date : '', quantity: item && item.quantity != null ? item.quantity : '' };
+  const item = consumableItem(m.consumables, key), current = consumableRecord(item);
+  return { key, label, ...current, history: consumableHistory(item) };
 });
 
 // ---------- Visit record ----------
@@ -233,14 +262,36 @@ const consumableQuantity = v => {
   const n = Number(v);
   return Number.isFinite(n) ? n : String(v).trim();
 };
-/* Form and workbook values use the same flat keys: blackDate, blackQuantity, etc. */
-function consumablesFromValues(values = {}) {
-  const out = emptyConsumables();
+/* Add a replacement even when its date and quantity match the previous entry. */
+function addConsumableReplacement(consumables, key, values = {}) {
+  if (!CONSUMABLE_ITEMS.some(x => x.key === key)) throw new Error('Unknown consumable.');
+  const out = copyConsumables(consumables), target = key === 'maintenanceBox' ? out.maintenanceBox : out.ink[key];
+  const rawDate = values.date, record = { date: String(rawDate && rawDate.d ? rawDate.d : rawDate || '').trim(), quantity: consumableQuantity(values.quantity) };
+  target.date = record.date; target.quantity = record.quantity;
+  target.history = [...consumableHistory(consumableItem(consumables, key)), record];
+  return out;
+}
+/* Form and workbook values use the same flat keys: blackDate, blackQuantity, etc.
+   With a previous value, editing corrects the current record without discarding older history. */
+function consumablesFromValues(values = {}, previous) {
+  const out = copyConsumables(previous);
   CONSUMABLE_ITEMS.forEach(({ key }) => {
     const target = key === 'maintenanceBox' ? out.maintenanceBox : out.ink[key];
+    const before = consumableItem(previous, key), old = consumableRecord(before), records = consumableHistory(before);
     const rawDate = values[key + 'Date'];
-    target.date = rawDate && rawDate.d ? rawDate.d : String(rawDate || '').trim();
-    target.quantity = consumableQuantity(values[key + 'Quantity']);
+    const next = { date: String(rawDate && rawDate.d ? rawDate.d : rawDate || '').trim(), quantity: consumableQuantity(values[key + 'Quantity']) };
+    target.date = next.date; target.quantity = next.quantity;
+    if (!previous) target.history = hasConsumableValue(next) ? [next] : [];
+    else if (sameConsumable(old, next)) target.history = records;
+    else if (hasConsumableValue(old)) {
+      // A correction changes the current record; Add Replacement is the explicit append action.
+      if (hasConsumableValue(next)) records[records.length - 1] = next;
+      else records.pop();
+      target.history = records;
+    } else {
+      if (hasConsumableValue(next)) records.push(next);
+      target.history = records;
+    }
   });
   return out;
 }
@@ -271,7 +322,7 @@ function withPhones(names, phones) {
 }
 const HEADERS = {
   no: /^no\.?$/i, customer: /end user|customer|company/i, region: /region|state/i, location: /location|dept|department/i, model: /model/i,
-  serial: /serial/i, start: /start/i, expiry: /expir|end date|until/i, contact: /pic|contact|phone/i, phone: /phone/i, limit: /page limit/i,
+  serial: /serial/i, start: /start/i, expiry: /expir|end date|until/i, contact: /pic|contact|phone/i, phone: /phone/i, limit: /page limit/i, salesPerson: /^sales\s*person$/i,
 };
 CONSUMABLE_ITEMS.forEach(({ key, label }) => {
   HEADERS[key + 'Date'] = new RegExp('^' + label + '\\s+date$', 'i');
@@ -306,7 +357,7 @@ function machinesFromRows(rows) {
     const consumables = consumablesFromRow(r, at, col, consumableOrders);
     machines.push({ id: serial, no: at(r, 'no'), customer: at(r, 'customer'), region, location, ...locate(region, location),
       model: at(r, 'model').toUpperCase(), serial, start: parseDate(at(r, 'start'), so), expiry: parseDate(at(r, 'expiry'), eo),
-      pageLimit: parsePageLimit(at(r, 'expiry')) || +at(r, 'limit') || 0, contact: withPhones(at(r, 'contact'), at(r, 'phone')),
+      pageLimit: parsePageLimit(at(r, 'expiry')) || +at(r, 'limit') || 0, contact: withPhones(at(r, 'contact'), at(r, 'phone')), salesPerson: at(r, 'salesPerson'),
       ...(consumables ? { consumables } : {}) });
   });
   return { machines, skipped, columns: Object.values(col).filter(i => i >= 0).length };
@@ -448,9 +499,9 @@ function mergeVisits(data, incoming = [], deleted = []) {
   data.jobs.sort((a, b) => a.date.localeCompare(b.date));
   return { added, updated, removed, ignored };
 }
-const DB_FIELDS = ['no', 'customer', 'region', 'location', 'site', 'area', 'model', 'serial', 'start', 'expiry', 'pageLimit', 'contact', 'interval', 'retired', 'consumables'];
+const DB_FIELDS = ['no', 'customer', 'region', 'location', 'site', 'area', 'model', 'serial', 'start', 'expiry', 'pageLimit', 'contact', 'salesPerson', 'interval', 'retired', 'consumables'];
 const recordValue = (v, k) => k === 'consumables'
-  ? JSON.stringify(consumableRows({ consumables: v }).map(x => [x.date, x.quantity]))
+  ? JSON.stringify(consumableRows({ consumables: v }).map(x => [x.date, x.quantity, x.history.map(r => [r.date, r.quantity])]))
   : String(v || '');
 const sameRecord = (a, b) => DB_FIELDS.every(k => recordValue(a[k], k) === recordValue(b[k], k));
 /* data.pending lists records added ('new') or changed ('edit') here that the shared database does not have yet. */
@@ -472,7 +523,7 @@ function useShared(data, content, now) {
 }
 const emptyData = () => ({ version: 2, machines: [], jobs: [], drafts: {}, pending: {}, tombstones: [], settings: defaultSettings() });
 
-const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, INK_COLOURS, CONSUMABLE_ITEMS, emptyConsumables, consumableRows, consumablesFromValues, TASKS, TASK_RESULT, RESULTS, isDone, yearProgress, migrate, recordVisit, AREAS,
+const api = { MONTHS, DAYS, addDays, daysBetween, dow, monthIdx, monthKey, monthLabel, fmtDate, fmtDay, today, MODELS, modelInfo, SALES_PERSONS, INK_COLOURS, CONSUMABLE_ITEMS, emptyConsumables, consumableRows, consumablesFromValues, addConsumableReplacement, TASKS, TASK_RESULT, RESULTS, isDone, yearProgress, migrate, recordVisit, AREAS,
   stateOf, locate, siteKey, placeOrder, dayOff, hasHolidays, parseCSV, parseDate, dateOrder, parseContacts, machinesFromCSV, machinesFromSheets, warranty, missingInfo,
   defaultSettings, intervalOf, assignAreaMonths, plan, mergeMachines, shared, useShared, checkPending, nextNo, emptyData, visitJobs, mergeVisits };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PM = api;

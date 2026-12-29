@@ -43,6 +43,45 @@ test('consumable dates and quantities survive shared database and pending checks
   d.pending[id] = 'edit'; content.machines[0].consumables.ink.cyan.quantity = 99;
   P.checkPending(d, content); assert.equal(d.pending[id], 'edit');
 });
+test('consumable replacements keep every record, including identical replacements', () => {
+  let consumables = P.emptyConsumables();
+  consumables = P.addConsumableReplacement(consumables, 'black', { date: '2026-01-10', quantity: '2' });
+  consumables = P.addConsumableReplacement(consumables, 'black', { date: '2026-02-10', quantity: '2' });
+  consumables = P.addConsumableReplacement(consumables, 'black', { date: '2026-02-10', quantity: '2' });
+  consumables = P.addConsumableReplacement(consumables, 'cyan', { date: '2026-03-10', quantity: '1' });
+  consumables = P.addConsumableReplacement(consumables, 'maintenanceBox', { date: '2026-04-10', quantity: '0' });
+  const rows = P.consumableRows({ consumables });
+  const black = rows.find(x => x.key === 'black');
+  assert.deepEqual(black.history.map(x => [x.date, x.quantity]), [
+    ['2026-01-10', 2], ['2026-02-10', 2], ['2026-02-10', 2],
+  ]);
+  assert.equal(black.date, '2026-02-10'); assert.equal(black.quantity, 2);
+  assert.equal(rows.find(x => x.key === 'cyan').history.length, 1);
+  assert.equal(rows.find(x => x.key === 'maintenanceBox').history[0].quantity, 0, 'zero quantity is retained');
+
+  const values = Object.fromEntries(rows.flatMap(x => [[x.key + 'Date', x.date], [x.key + 'Quantity', x.quantity]]));
+  values.blackDate = '2026-02-11'; values.blackQuantity = '3';
+  const corrected = P.consumablesFromValues(values, consumables);
+  const correctedBlack = P.consumableRows({ consumables: corrected }).find(x => x.key === 'black');
+  assert.equal(correctedBlack.history.length, 3, 'a correction does not create a replacement');
+  assert.deepEqual(correctedBlack.history.slice(0, 2), black.history.slice(0, 2));
+  assert.deepEqual(correctedBlack.history[2], { date: '2026-02-11', quantity: 3 });
+});
+test('replacement history and sales person stay pending until shared', () => {
+  const d = make(), id = d.machines[0].id;
+  d.machines[0].consumables = P.addConsumableReplacement(undefined, 'black', { date: '2026-01-10', quantity: '2' });
+  const beforeRepeat = JSON.parse(JSON.stringify(P.shared(d)));
+  d.pending[id] = 'edit';
+  d.machines[0].consumables = P.addConsumableReplacement(d.machines[0].consumables, 'black', { date: '2026-01-10', quantity: '2' });
+  d.machines[0].salesPerson = 'Nazrul';
+  P.checkPending(d, beforeRepeat);
+  assert.equal(d.pending[id], 'edit', 'a repeated replacement is still a database change');
+  const content = JSON.parse(JSON.stringify(P.shared(d)));
+  const fresh = P.emptyData(); P.useShared(fresh, content, NOW);
+  assert.equal(fresh.machines[0].consumables.ink.black.history.length, 2);
+  assert.equal(fresh.machines[0].salesPerson, 'Nazrul');
+  assert.deepEqual(P.SALES_PERSONS, ['Jimmy', 'Keen', 'Nazrul', 'Razef', 'TY', 'SE']);
+});
 test('day-first columns are detected', () => {
   assert.equal(P.parseDate('5/1/2026', P.dateOrder(['25/1/2026', '5/1/2026'])), '2026-01-05');
   assert.equal(P.parseDate('31/2/2026', 'dmy'), '');
@@ -108,12 +147,13 @@ test('reads back its own Excel export format, picking the machine sheet', async 
   assert.deepEqual(P.parseContacts(m.contact).map(c => c.phone), ['0121112222', '01133334444']);
 });
 test('consumable columns round-trip through Excel', async () => {
-  const headers = ['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone', 'PM Every (Months)', 'Last PM', 'Next PM', 'Missing Details', ...P.CONSUMABLE_ITEMS.flatMap(({ label }) => [`${label} Date`, `${label} Quantity`])];
+  const headers = ['No.', 'Customer', 'Region', 'Location', 'Model', 'Serial Number', 'Warranty Start', 'Warranty Until', 'Warranty', 'Page Limit', 'Contact', 'Phone', 'Sales Person', 'PM Every (Months)', 'Last PM', 'Next PM', 'Missing Details', ...P.CONSUMABLE_ITEMS.flatMap(({ label }) => [`${label} Date`, `${label} Quantity`])];
   const consumableCells = P.CONSUMABLE_ITEMS.flatMap((item, i) => [{ d: `2026-02-${String(i + 1).padStart(2, '0')}` }, i * 10]);
-  const rows = [headers, [1, 'A', 'Selangor', 'Puchong', 'WF-C579R', 'S1', { d: '2025-01-01' }, { d: '2027-01-01' }, 'Active', 0, 'Ali', '0121112222', 6, '', '', '', ...consumableCells]];
+  const rows = [headers, [1, 'A', 'Selangor', 'Puchong', 'WF-C579R', 'S1', { d: '2025-01-01' }, { d: '2027-01-01' }, 'Active', 0, 'Ali', '0121112222', 'Razef', 6, '', '', '', ...consumableCells]];
   const b = Buffer.concat(X.workbook([{ name: 'Machines', cols: headers.map(() => 12), rows }]));
   const { machines: [m] } = P.machinesFromSheets(await X.read(b));
   assert.deepEqual(P.consumableRows(m).map(x => [x.date, x.quantity]), P.CONSUMABLE_ITEMS.map((item, i) => [`2026-02-${String(i + 1).padStart(2, '0')}`, i * 10]));
+  assert.equal(m.salesPerson, 'Razef');
 });
 test('old or wrong files give a clear message', async () => { await assert.rejects(X.read(Buffer.from('not a workbook, just some text')), /not an \.xlsx/); });
 const rec = (d, o) => P.recordVisit(d, { machineId: 'S002', doneOn: NOW, stamp: 1, report: { result: 'ok', tasks: {} }, ...o });

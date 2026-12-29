@@ -4,7 +4,7 @@ Record service visits for Epson office printers, plan 12 months of preventive ma
 
 - **Dashboard** (main page): PM completed this calendar year (using the actual completion date), machines by model, warranty, missing details and the latest visits.
 - **Record visit**: pick an asset (use the **Filter by model** dropdown to narrow the asset list by printer model), fill in the maintenance checklist and submit. Saved visits are listed below the form.
-- **Machines**: warranty and contacts. Open a machine to edit its details, or record dates and quantities for black, cyan, magenta and yellow ink and the maintenance box. These consumable values are included in the Excel **Machines** sheet and the shared database.
+- **Machines**: warranty and contacts. Open a machine to edit its details, including **Sales Person** (Jimmy, Keen, Nazrul, Razef, TY or SE). Use **Add Replacement** in the consumables card to record each new date and quantity for black, cyan, magenta and yellow ink or the maintenance box; earlier replacements remain visible as history. Editing the current values corrects that record without deleting older history. Current values and replacement history are included in the shared database, and current values are included in the Excel **Machines** sheet.
 - **Settings**: PM intervals, backups and the database file. The Excel export has the full schedule and year plan.
 
 ## Use it
