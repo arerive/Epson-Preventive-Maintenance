@@ -259,7 +259,7 @@ function maybeSyncVisits() {
    A super admin re-locks with a fresh key (so a removed user cannot open later versions).
    Every other signed-in user re-publishes with the data key already open in this tab, so a
    technician can save without the super admin and without knowing anyone else's password. */
-async function lockFile(f) {
+async function lockFile(f, quiet = false) {
   const b = f && f.querySelector('button'); if (b) b.disabled = true;
   const stop = msg => { if (b) b.disabled = false; toast(msg); return undefined; };
   if (!data.settings.syncKey) { data.settings.syncKey = window.LOCK.newKey(); save(); }   // key that locks technician visit files and the sync token copy in this browser
@@ -280,12 +280,32 @@ async function lockFile(f) {
       data.dbSaved = sealed.saved;
       master = isAdmin() ? { ...content, team: { changed: team.changed, users: team.users.map(({ id, name, role, pages, machineEdit }) => ({ id, name, role, pages, machineEdit })) } } : content;
       P.checkPending(data, master); rememberSynced(P.visitJobs(data), data.tombstones || []); save();
-      if (b) b.disabled = false; render(); return toast('Database Saved. Every Device Picks It Up With Sync Now');
-    } catch (err) { toast('Direct Save Failed (' + err.message + '). Downloading The File Instead'); }
+      if (b) b.disabled = false;
+      if (quiet) return toast('Visit Saved And Pushed To GitHub.');   // no re-render: the technician may be typing the next record
+      render(); return toast('Database Saved. Every Device Picks It Up With Sync Now');
+    } catch (err) {
+      if (quiet) return stop('Saved On This Device, But The Database Push Failed (' + err.message + ')');
+      toast('Direct Save Failed (' + err.message + '). Downloading The File Instead');
+    }
   }
   if (b) b.disabled = false;
+  if (quiet) return toast('Saved On This Device.');
   download('database.json', [text], 'application/json');
   toast('Locked File Downloaded. Upload It To GitHub, Or Save A Sync Token To Publish Directly');
+}
+
+/* After a maintenance record is submitted the database goes up by itself, so a technician taps once.
+   Silent when this device has no token (the visits files still sync on their own) and quiet on failure. */
+let publishTimer;
+function maybePublishDatabase() {
+  clearTimeout(publishTimer);
+  publishTimer = setTimeout(async () => {
+    if (!unlocked || !/^http/.test(location.protocol)) return;
+    let token = '';
+    try { token = await ghToken(); } catch { return; }
+    if (!token) return;
+    try { await lockFile(null, true); } catch (err) { toast('Could Not Push To The Database: ' + err.message); }
+  }, 1200);
 }
 
 // ---------- Users And Page Access ----------
@@ -409,7 +429,7 @@ function record(arg) {
       <span class="pill ${n ? 'ok' : ''}">${edit ? 'Editing a Saved Visit' : n ? 'Workbook ready' : 'No workbook selected'}</span>
       <p class="err" role="alert" id="pmerr" hidden></p>
       <button class="button"${n ? '' : ' disabled'}>${edit ? 'Save changes' : 'Submit maintenance record'}</button>
-      <div class="note">Saved In This Browser. Use “Send My Visits To Super Admin” Below So The Super Admin Receives Them Too.</div></aside></form>
+      <div class="note">Saved In This Browser, Then Pushed To GitHub By Itself When A Sync Token Is Saved On This Device. Without A Token, Use “Send My Visits To Super Admin” Below.</div></aside></form>
   ${savedCard()}`;
 }
 const savedRow = j => { const m = mach(j.machineId); return recordRow('#/job/' + encodeURIComponent(j.id), `${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}`, `${P.fmtDate(j.doneOn)} · ${e(j.report.tech)} · ${P.RESULTS[j.report.result]}`, resultPill(j)); };
@@ -489,7 +509,7 @@ function submit(f) {
   const j = P.recordVisit(data, { machineId: id, jobId: formJob, doneOn, report: { ...old, ...report }, stamp: Date.now() });
   j.savedAt = new Date().toISOString(); delete j.report.minutes;   // time-on-site was removed; drop it from edited old visits too
   if (!data.settings.technicians.includes(r.tech)) data.settings.technicians.push(r.tech);
-  save(); maybeSyncVisits(); toast(`Visit saved for ${m.customer}, ${m.model}`);
+  save(); maybeSyncVisits(); maybePublishDatabase(); toast(`Visit saved for ${m.customer}, ${m.model}`);
   go(wasEdit ? '#/job/' + encodeURIComponent(j.id) : '#/record'); scrollTo(0, 0);
 }
 
