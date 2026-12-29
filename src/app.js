@@ -531,17 +531,30 @@ function machineTable() {
   return `<div class="scroll"><table class="cards"><thead><tr><th>Customer</th><th>Model</th><th>Contact</th><th>Warranty Until</th></tr></thead><tbody>${list.map(m => { const c = P.parseContacts(m.contact)[0]; return `<tr><td><a href="#/machine/${m.id}">${e(m.customer)}</a><br><span class="muted">${e(m.location)}${m.location !== m.region ? ', ' + e(m.region) : ''}</span></td><td>${e(m.model)}<br><span class="muted">${e(m.serial)}</span></td><td>${c ? `${e(c.name)}<br><span class="muted">${e(c.phone)}</span>` : '<span class="err">Missing</span>'}</td><td data-l="Warranty">${m.expiry ? P.fmtDate(m.expiry) + ' ' : ''}${warrantyPill(m)}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 const consumableValue = (v, isDate = false) => isDate ? P.fmtDate(v) || '—' : v === '' || v == null ? '—' : typeof v === 'number' ? num(v) : e(v);
+function consumableActions(m, item, record) {
+  if (!record) return '';
+  const date = record.date && record.date.d ? record.date.d : record.date;
+  const label = `${item.label}${date ? ' ' + P.fmtDate(date) : ''}`;
+  return adminOnly(`<div class="actions consumable-actions">
+    <button type="button" class="icon-button" data-act="editConsumable" data-k="${e(m.id)}" data-record="${e(record.id)}" aria-label="Edit ${e(label)}" title="Edit"><span aria-hidden="true">✎</span></button>
+    <button type="button" class="icon-button delete" data-act="deleteConsumable" data-k="${e(m.id)}" data-record="${e(record.id)}" aria-label="Delete ${e(label)}" title="Delete"><span aria-hidden="true">🗑</span></button>
+  </div>`);
+}
 function consumableCard(m, inkRecords) {
-  const rows = P.consumableRows(m, inkRecords);
+  const rows = P.consumableRows(m, inkRecords, true);
   const body = rows.flatMap(x => {
-    const history = x.history.length ? x.history : [{ date: x.date, quantity: x.quantity }];
+    const history = x.history.length ? x.history : [{ date: x.date, quantity: x.quantity, record: null }];
     const hasCurrent = !!(x.date || (x.quantity !== '' && x.quantity != null));
-    return history.map((r, i) => ({ ...r, current: hasCurrent && i === history.length - 1 })).reverse().map(r => `<tr><td>${e(x.label)}</td><td data-l="Date">${consumableValue(r.date, true)}</td><td data-l="Quantity">${consumableValue(r.quantity)}</td><td data-l="Record">${r.current ? '<span class="pill ok">Current</span>' : r.date || r.quantity !== '' && r.quantity != null ? '<span class="muted">Previous</span>' : '—'}</td></tr>`);
+    return history.map((r, i) => ({ ...r, current: hasCurrent && i === history.length - 1 })).reverse().map(r => {
+      const record = r.record, cap = record && record.standardCap && P.INK_COLOURS.includes(x.key) ? '<span class="pill cap-pill">Standard Cap</span>' : '';
+      return `<tr><td>${e(x.label)}${cap}</td><td data-l="Date">${consumableValue(r.date, true)}</td><td data-l="Quantity">${consumableValue(r.quantity)}</td><td data-l="Record">${r.current ? '<span class="pill ok">Current</span>' : r.date || r.quantity !== '' && r.quantity != null ? '<span class="muted">Previous</span>' : '—'}</td><td data-l="Actions">${consumableActions(m, x, record)}</td></tr>`;
+    });
   }).join('');
-  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll consumable-scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Add Replacement inserts linked records without deleting earlier history. Select multiple consumables to use one date, with a quantity for each.</p></section>`;
+  return `<section class="card"><div class="card-head"><h2 class="section-title">Consumable Ink &amp; Maintenance Box</h2>${adminOnly(`<button class="button secondary" data-act="addConsumable" data-k="${e(m.id)}">Add Replacement</button>`)}</div><div class="scroll consumable-scroll"><table class="cards"><thead><tr><th>Item</th><th>Date</th><th>Quantity</th><th>Record</th><th>Actions</th></tr></thead><tbody>${body}</tbody></table></div><p class="help after">Use the edit or delete icon on a replacement row. Add Replacement inserts linked records without deleting earlier history. Each ink has its own Standard Cap tick.</p></section>`;
 }
 function machineView(id) {
   const m = mach(id); if (!m) return notFound();
+  P.ensureInkRecordsForMachine(data, m);
   const done = jobsOf(id).filter(j => j.status === 'done').sort((a, b) => a.doneOn.localeCompare(b.doneOn));
   const read = done.filter(j => j.report.pages); let avg = ''; if (read.length > 1) { const a = read[0], b = read.at(-1), d = P.daysBetween(a.doneOn, b.doneOn); if (d > 0) avg = num(Math.round((b.report.pages - a.report.pages) / d * 30.4)); }
   const miss = P.missingInfo(m);
@@ -604,14 +617,17 @@ async function machineDialog(m) {
 }
 async function consumableDialog(m) {
   if (!m) return;
-  const option = item => `<div class="consumable-option">
-    <label class="show"><input type="checkbox" name="item_${item.key}" value="1"> ${e(item.label)}</label>
-    <input type="number" name="quantity_${item.key}" min="0" step="any" inputmode="decimal" placeholder="Qty" aria-label="${e(item.label)} Quantity">
-  </div>`;
+  const option = item => {
+    const ink = P.INK_COLOURS.includes(item.key);
+    return `<div class="consumable-option">
+      <label class="show"><input type="checkbox" name="item_${item.key}" value="1"> ${e(item.label)}</label>
+      <input type="number" name="quantity_${item.key}" min="0" step="any" inputmode="decimal" placeholder="Qty" aria-label="${e(item.label)} Quantity">
+      ${ink ? `<label class="show standard-cap-option"><input type="checkbox" name="standardCap_${item.key}" value="1"> Standard Cap</label>` : ''}
+    </div>`;
+  };
   const inkItems = P.CONSUMABLE_ITEMS.filter(item => P.INK_COLOURS.includes(item.key)), otherItems = P.CONSUMABLE_ITEMS.filter(item => !P.INK_COLOURS.includes(item.key));
   const v = await ask('Add Consumable Replacement', `<p class="muted">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)}</p><div class="fields">
-    <fieldset class="full"><legend>Consumables *</legend><p class="help">Select one or more. Enter a quantity for each selected item.</p><div class="consumable-options">${inkItems.map(option).join('')}</div>
-      <label class="show standard-cap-option"><input type="checkbox" name="standardCap" value="1"> Standard Cap <span class="muted">(ink spec only)</span></label>
+    <fieldset class="full"><legend>Consumables *</legend><p class="help">Select one or more. Enter a quantity for each selected item. Each ink has its own Standard Cap tick.</p><div class="consumable-options">${inkItems.map(option).join('')}</div>
       <div class="consumable-options consumable-options-other">${otherItems.map(option).join('')}</div></fieldset>
     ${field('Replacement Date *', 'date', '', `type="date" min="${minDate}" max="${maxDate}"`)}
   </div><p class="help after">One date is used for every selected consumable. Standard Cap is an ink specification, not a separate consumable.</p>`, 'Add Replacement', {
@@ -619,7 +635,9 @@ async function consumableDialog(m) {
     check: x => {
       const selected = P.CONSUMABLE_ITEMS.filter(item => x['item_' + item.key]);
       if (!selected.length) return 'Select At Least One Consumable.';
-      if (x.standardCap && !selected.some(item => P.INK_COLOURS.includes(item.key))) return 'Select At Least One Ink Consumable For Standard Cap.';
+      for (const item of inkItems) {
+        if (x['standardCap_' + item.key] && !x['item_' + item.key]) return `Select ${item.label} Before Ticking Standard Cap.`;
+      }
       if (!x.date) return 'Choose The Replacement Date.';
       for (const item of selected) {
         const q = String(x['quantity_' + item.key] ?? '').trim();
@@ -632,9 +650,31 @@ async function consumableDialog(m) {
   if (!v) return;
   const items = P.CONSUMABLE_ITEMS.filter(item => v['item_' + item.key]);
   if (!items.length) return;
-  const standardCap = !!v.standardCap;
-  items.forEach(item => P.addInkRecord(data, m, item.key, { date: v.date, quantity: v['quantity_' + item.key], standardCap: standardCap && P.INK_COLOURS.includes(item.key) }));
+  items.forEach(item => P.addInkRecord(data, m, item.key, { date: v.date, quantity: v['quantity_' + item.key], standardCap: P.INK_COLOURS.includes(item.key) && !!v['standardCap_' + item.key] }));
   touch(m.id); save(); render(); toast(`${items.length} Replacement${items.length === 1 ? '' : 's'} Added`);
+}
+async function editConsumableDialog(m, record) {
+  if (!m || !record) return;
+  const item = P.CONSUMABLE_ITEMS.find(x => x.key === record.item);
+  if (!item) return;
+  const ink = P.INK_COLOURS.includes(record.item), date = record.date && record.date.d ? record.date.d : record.date;
+  const v = await ask('Edit Consumable Replacement', `<p class="muted">${e(m.customer)} · ${e(m.model)} · ${e(m.serial)} · ${e(item.label)}</p><div class="fields">
+    ${field('Replacement Date *', 'date', date, `type="date" min="${minDate}" max="${maxDate}"`)}
+    ${field('Quantity *', 'quantity', record.quantity, 'type="number" min="0" step="any" inputmode="decimal"')}
+    ${ink ? `<label class="show standard-cap-option full"><input type="checkbox" name="standardCap" value="1"${record.standardCap ? ' checked' : ''}> Standard Cap <span class="muted">(ink spec only)</span></label>` : ''}
+  </div><p class="help after">This changes only the selected replacement row.</p>`, 'Save Changes', {
+    className: 'consumable-dialog',
+    check: x => {
+      if (!x.date) return 'Choose The Replacement Date.';
+      const q = String(x.quantity ?? '').trim();
+      if (!q) return 'Enter The Quantity.';
+      if (!Number.isFinite(Number(q)) || Number(q) < 0) return 'Quantity Must Be Zero Or A Positive Number.';
+      return '';
+    },
+  });
+  if (!v) return;
+  P.updateInkRecord(data, m, record.id, { date: v.date, quantity: v.quantity, standardCap: ink && !!v.standardCap });
+  touch(m.id); save(); render(); toast('Replacement Updated');
 }
 
 // ---------- Settings ----------
@@ -883,16 +923,33 @@ const act = {
     await saveTeam(team.users.filter(x => x.id !== k)); render(); toast('User Removed');
   },
   addMachine() { machineDialog(); }, editMachine(k) { machineDialog(mach(k)); }, addConsumable(k) { consumableDialog(mach(k)); },
+  editConsumable(k, recordId) {
+    const m = mach(k); if (!m) return toast('Asset Not Found');
+    P.ensureInkRecordsForMachine(data, m);
+    const record = (data.inkRecords || []).find(r => r && String(r.id) === String(recordId) && String(r.machineId) === String(k));
+    if (!record) return toast('Replacement Record Not Found');
+    editConsumableDialog(m, record);
+  },
+  async deleteConsumable(k, recordId) {
+    const m = mach(k); if (!m) return toast('Asset Not Found');
+    P.ensureInkRecordsForMachine(data, m);
+    const record = (data.inkRecords || []).find(r => r && String(r.id) === String(recordId) && String(r.machineId) === String(k));
+    if (!record) return toast('Replacement Record Not Found');
+    const item = P.CONSUMABLE_ITEMS.find(x => x.key === record.item), date = record.date && record.date.d ? record.date.d : record.date;
+    if (!await ask('Delete This Replacement?', `<p>${e(item.label)}${date ? ' · ' + e(P.fmtDate(date)) : ''}</p><p>This Permanently Deletes Only This Replacement Row. Other Replacement History Stays.</p>`, 'Delete Replacement', { danger: true })) return;
+    try { P.deleteInkRecord(data, m, record.id); } catch (err) { return toast(err.message); }
+    touch(k); save(); render(); toast('Replacement Permanently Deleted');
+  },
   async retire(k) { if (!await ask('Remove From Schedule?', '<p>Future PM Dates Are Deleted. Past Reports Are Kept, And You Can Return The Machine Later.</p>', 'Remove', { danger: true })) return; mach(k).retired = true; touch(k); data.jobs = data.jobs.filter(j => j.machineId !== k || j.status !== 'open'); save(); render(); toast('Removed From Schedule'); },
   unretire(k) { mach(k).retired = false; touch(k); P.plan(data, now, { keepOpen: true }); save(); render(); toast('Returned To Schedule'); },
 };
-const ADMIN_ACTS = ['import', 'importVisits', 'addMachine', 'editMachine', 'addConsumable', 'retire', 'unretire', 'dropNew', 'addUser', 'editUser', 'dropUser', 'newPw', 'logo', 'clearLogo'];
+const ADMIN_ACTS = ['import', 'importVisits', 'addMachine', 'editMachine', 'addConsumable', 'editConsumable', 'deleteConsumable', 'retire', 'unretire', 'dropNew', 'addUser', 'editUser', 'dropUser', 'newPw', 'logo', 'clearLogo'];
 // Embedded file viewers resolve "#/..." against the parent page and go blank, so set the hash directly.
 document.addEventListener('click', ev => {
   const a = ev.target.closest('a[href^="#/"]');
   if (a && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) { ev.preventDefault(); location.hash = a.getAttribute('href'); }
 });
-document.addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b && (isAdmin() || !ADMIN_ACTS.includes(b.dataset.act)) && (b.dataset.act !== 'excel' || can('machines'))) { ev.preventDefault(); act[b.dataset.act](b.dataset.k); } });
+document.addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b && (isAdmin() || !ADMIN_ACTS.includes(b.dataset.act)) && (b.dataset.act !== 'excel' || can('machines'))) { ev.preventDefault(); act[b.dataset.act](b.dataset.k, b.dataset.record); } });
 document.addEventListener('submit', ev => {
   const f = ev.target; if (f.method === 'dialog') return; ev.preventDefault();
   if (f.id === 'unlock') unlock(f); if (f.id === 'lock') lockFile(f); if (f.id === 'ghtoken') saveToken(f);
